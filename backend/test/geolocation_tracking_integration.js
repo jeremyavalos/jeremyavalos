@@ -11,8 +11,7 @@ process.env.RAILWAY_ENVIRONMENT_ID = 'simulated-railway-production';
 process.env.ADMIN_USERNAME = 'geo-tracking-test';
 process.env.ADMIN_PASSWORD_HASH = 'local-password';
 process.env.IPINFO_TOKEN = 'synthetic-test-token';
-process.env.TRUSTED_PROXY_CIDRS = '127.0.0.1/32';
-delete process.env.RAILWAY_INGRESS_CIDRS;
+process.env.RAILWAY_PUBLIC_EDGE_ONLY = '1';
 
 const locations = new Map([
   ['198.51.100.40', { country: 'MX', region: 'Quintana Roo', city: 'Cancún', timezone: 'America/Cancun', org: 'AS64501 Example ISP' }],
@@ -55,9 +54,10 @@ const db = require('../src/db');
     assert.fail('Event was not enriched');
   };
   try {
-    const cf = { 'cf-connecting-ip': '198.51.100.40', 'x-real-ip': '152.233.1.4' };
+    // Simulated values received after Railway sanitizes a public request.
+    const cf = { 'cf-connecting-ip': '198.51.100.40', 'x-real-ip': '198.51.100.40' };
     assert.equal((await track(cf, '/first')).returning_visitor, false);
-    const cancun = { ip: '198.51.100.40', ip_source: 'cf-connecting-ip', city: 'Cancún', region: 'Quintana Roo', country: 'MX',
+    const cancun = { ip: '198.51.100.40', ip_source: 'x-real-ip', city: 'Cancún', region: 'Quintana Roo', country: 'MX',
       timezone: 'America/Cancun', asn_org: 'AS64501 Example ISP' };
     await waitForLocation('/first', cancun);
     const returning = await track(cf, '/return');
@@ -65,9 +65,9 @@ const db = require('../src/db');
     for (const key of ['ip', 'city', 'region', 'country']) assert.equal(returning.returning_context[key], cancun[key]);
     assert.equal(returning.returning_context.network, cancun.asn_org);
     await waitForLocation('/return', cancun);
-    const merida = { ip: '203.0.113.40', ip_source: 'x-forwarded-for', city: 'Mérida', region: 'Yucatán', country: 'MX',
+    const merida = { ip: '203.0.113.40', ip_source: 'x-real-ip', city: 'Mérida', region: 'Yucatán', country: 'MX',
       timezone: 'America/Merida', asn_org: 'AS64502 Other ISP' };
-    await track({ 'x-forwarded-for': merida.ip, 'x-real-ip': '152.233.1.4' }, '/merida');
+    await track({ 'x-forwarded-for': '152.233.1.4', 'x-real-ip': merida.ip }, '/merida');
     await waitForLocation('/merida', merida);
     assert.deepEqual(lookedUp, [cancun.ip, merida.ip]);
 
@@ -99,12 +99,12 @@ const db = require('../src/db');
     assert.equal(ipDetail.total_visits, 2);
     const referral = (await read('/api/admin/tracking/' + visitor)).referral;
     assert.equal(referral.events[0].city, merida.city);
-    process.env.RAILWAY_INGRESS_CIDRS = '127.0.0.1/32';
     const strict = await track({ ...cf, 'x-real-ip': merida.ip }, '/verified-ingress');
     assert.equal(strict.returning_visitor, true);
     assert.equal(strict.returning_context.network, merida.asn_org);
     await waitForLocation('/verified-ingress', { ...merida, ip_source: 'x-real-ip' });
-    const unresolved = await track({ 'cf-connecting-ip': cancun.ip, 'x-forwarded-for': merida.ip }, '/unverified-ingress');
+    delete process.env.RAILWAY_PUBLIC_EDGE_ONLY;
+    const unresolved = await track({ 'cf-connecting-ip': cancun.ip, 'x-forwarded-for': merida.ip, 'x-real-ip': cancun.ip }, '/unverified-ingress');
     assert.equal(unresolved.returning_visitor, true);
     assert.equal(unresolved.returning_context.ip, null);
     assert.equal(unresolved.returning_context.city, null);
@@ -116,7 +116,7 @@ const db = require('../src/db');
     assert.equal(strictProfile.recent_visits[0].ip, null);
     assert.equal(strictProfile.recent_visits[0].city, null);
     assert.deepEqual(lookedUp, [cancun.ip, merida.ip]);
-    console.log('Geolocation, cache, sessions, returning visits and attribution passed in compatibility and dedicated ingress modes.');
+    console.log('Geolocation, cache, sessions, returning visits and attribution passed in isolated public and private ingress modes.');
   } finally {
     await db.query('DELETE FROM analytics_events WHERE visitor_id = $1', [visitor]);
     await db.query('DELETE FROM ip_geolocation_cache WHERE ip = ANY($1::inet[])', [[...locations.keys()]]);

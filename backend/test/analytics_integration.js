@@ -7,11 +7,10 @@ assert(process.env.TEST_DATABASE_URL, 'TEST_DATABASE_URL must point to a disposa
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 process.env.NODE_ENV = 'test';
 delete process.env.RAILWAY_ENVIRONMENT_ID;
-delete process.env.RAILWAY_INGRESS_CIDRS;
+delete process.env.RAILWAY_PUBLIC_EDGE_ONLY;
 process.env.ADMIN_USERNAME = 'analytics-test';
 process.env.ADMIN_PASSWORD_HASH = 'test-password';
 delete process.env.IPINFO_TOKEN;
-delete process.env.TRUSTED_PROXY_CIDRS;
 const app = require('../src/index');
 const db = require('../src/db');
 
@@ -25,6 +24,7 @@ const db = require('../src/db');
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(payload), signal: AbortSignal.timeout(3000)
   });
   try {
+    process.env.RAILWAY_PUBLIC_EDGE_ONLY = '1';
     for (let index = 0; index < 12; index++) {
       const response = await track({ visitor_id: visitors[index % 2], fingerprint, path: '/work?token=secret', utm_source: 'test' },
         { 'cf-connecting-ip': '198.51.100.7', 'x-real-ip': '203.0.113.3', 'x-forwarded-for': '192.0.2.1, 192.0.2.2' });
@@ -33,13 +33,13 @@ const db = require('../src/db');
     }
     const stored = await db.query('SELECT * FROM analytics_events WHERE fingerprint = $1', [fingerprint]);
     assert.strictEqual(stored.rows.length, 12);
-    assert(stored.rows.every(event => event.ip === '198.51.100.7' && event.ip_source === 'cf-connecting-ip' && event.path === '/work' && event.utm_source === 'test'));
+    assert(stored.rows.every(event => event.ip === '203.0.113.3' && event.ip_source === 'x-real-ip' && event.path === '/work' && event.utm_source === 'test'));
     assert.strictEqual((await track({ visitor_id: visitors[0], fingerprint: 'invalid' })).status, 400);
     const legacy = await track({ visitor_id: visitors[0], path: '/' }, { 'x-forwarded-for': '192.0.2.1, 192.0.2.2' });
     assert.strictEqual(legacy.status, 200);
     await legacy.json();
     const legacyRow = await db.query('SELECT ip, fingerprint FROM analytics_events WHERE visitor_id = $1 AND fingerprint IS NULL', [visitors[0]]);
-    assert.strictEqual(legacyRow.rows[0].ip, '192.0.2.1');
+    assert.strictEqual(legacyRow.rows[0].ip, null);
     assert.strictEqual(legacyRow.rows[0].fingerprint, null);
     assert.strictEqual((await fetch(`${base}/api/admin/fingerprint/${fingerprint}`)).status, 403);
     const login = await fetch(`${base}/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -81,7 +81,7 @@ const db = require('../src/db');
     });
     assert.equal(click.status, 200);
     const spoof = await track({ visitor_id: reviewVisitor, path: '/work', ref: 'analytics-qa', event_type: 'page_view' }, {
-      'user-agent': `${reducedUa} (compatible; Googlebot/2.1)`, 'x-forwarded-for': '66.249.66.1'
+      'user-agent': `${reducedUa} (compatible; Googlebot/2.1)`, 'x-forwarded-for': '66.249.66.1', 'x-real-ip': '66.249.66.1'
     });
     assert.equal(spoof.status, 200);
     const read = async path => {
@@ -200,20 +200,6 @@ const db = require('../src/db');
 
 
 
-    process.env.TRUSTED_PROXY_CIDRS = '127.0.0.1/32,100.64.0.0/10';
-    const cases = [
-      [{ 'cf-connecting-ip': '192.0.2.10', 'x-forwarded-for': '192.0.2.11' }, '192.0.2.10', 'cf-connecting-ip'],
-      [{ 'x-forwarded-for': '192.0.2.99, 192.0.2.11, 100.64.0.1' }, '192.0.2.11', 'x-forwarded-for'],
-      [{ 'cf-connecting-ip': 'bad', 'x-forwarded-for': 'bad', 'x-real-ip': '192.0.2.12' }, '192.0.2.12', 'x-real-ip'],
-      [{}, '127.0.0.1', 'socket']
-    ];
-    for (const [requestHeaders, ip, source] of cases) {
-      const response = await track({ visitor_id: visitors[1], path: '/ip-source-check', ip_source: 'proxy_legacy' }, requestHeaders);
-      assert.strictEqual(response.status, 200);
-      await response.json();
-      const latest = await db.query('SELECT ip, ip_source FROM analytics_events WHERE visitor_id = $1 ORDER BY id DESC LIMIT 1', [visitors[1]]);
-      assert.deepStrictEqual(latest.rows[0], { ip, ip_source: source });
-    }
     await db.query(`INSERT INTO analytics_events (path, visitor_id, ip, ip_source) VALUES
       ('/', $1, '152.233.1.1', 'proxy_legacy'), ('/', $1, '152.233.1.1', 'proxy_legacy'),
       ('/', $1, '152.233.1.2', 'proxy_legacy'), ('/', $1, '152.233.1.2', NULL),
@@ -222,7 +208,6 @@ const db = require('../src/db');
     assert.strictEqual(list.ips.find(row => row.ip === '152.233.1.1').proxy_legacy, true);
     assert.strictEqual(list.ips.find(row => row.ip === '152.233.1.2').proxy_legacy, false);
     assert.strictEqual(list.ips.find(row => row.ip === '152.233.1.3').proxy_legacy, false);
-    process.env.RAILWAY_INGRESS_CIDRS = '127.0.0.1/32';
     const ingressHeaders = { 'x-real-ip': '192.0.2.77', 'x-forwarded-for': '192.0.2.70', 'cf-connecting-ip': '192.0.2.71' };
     const railwayTrack = await track({ visitor_id: visitors[1], path: '/railway-ingress' }, ingressHeaders);
     assert.equal(railwayTrack.status, 200);
@@ -242,12 +227,18 @@ const db = require('../src/db');
     const missingRows = await db.query("SELECT ip, ip_source FROM analytics_events WHERE visitor_id = $1 AND path = '/railway-unresolved'", [visitors[1]]);
     assert.deepEqual(missingRows.rows, Array(2).fill({ ip: null, ip_source: 'unverified-ingress' }));
 
-    delete process.env.RAILWAY_INGRESS_CIDRS;
-    console.log('IP source integration passed: all sources, spoofed XFF, and proxy badges for all-legacy versus mixed histories');
+    delete process.env.RAILWAY_PUBLIC_EDGE_ONLY;
+    const privateFirst = await track({ visitor_id: visitors[1], path: '/private' }, ingressHeaders);
+    const privateSecond = await track({ visitor_id: visitors[1], path: '/private' }, { ...ingressHeaders, 'x-real-ip': '192.0.2.79' });
+    assert.equal(privateFirst.status, 200);
+    assert.equal(privateSecond.status, 200);
+    assert.equal(remaining(privateSecond), remaining(privateFirst) - 1);
+    const privateRows = await db.query("SELECT ip, ip_source FROM analytics_events WHERE visitor_id = $1 AND path = '/private'", [visitors[1]]);
+    assert.deepEqual(privateRows.rows, Array(2).fill({ ip: null, ip_source: 'unverified-ingress' }));
+    console.log('Public and private IP policies, rate limits and legacy proxy badges passed');
     console.log('Analytics PostgreSQL integration passed: IP priority, query removal, legacy clients, fingerprint storage, authorization, profile and pagination');
   } finally {
-    delete process.env.RAILWAY_INGRESS_CIDRS;
-    delete process.env.TRUSTED_PROXY_CIDRS;
+    delete process.env.RAILWAY_PUBLIC_EDGE_ONLY;
     await db.query('DELETE FROM analytics_events WHERE visitor_id = ANY($1::uuid[])', [visitors]);
     await new Promise(resolve => server.close(resolve));
     await db.pool.end();

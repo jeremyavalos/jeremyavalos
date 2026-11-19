@@ -14,7 +14,7 @@ const session = require('express-session');
 const PgSession = require('connect-pg-simple')(session);
 const csurf = require('csurf');
 const bcrypt = require('bcrypt');
-const { isIP, BlockList } = require('net');
+const { isIP } = require('net');
 const path = require('path');
 const db = require('./db');
 const { createGeolocationService, isPublicIp, normalizeIp } = require('./geolocation');
@@ -31,75 +31,24 @@ function describeEvent(event) {
 const geolocation = createGeolocationService({ db, token: process.env.IPINFO_TOKEN });
 
 const app = express();
-function usesStrictRailwayIngress() {
-  return process.env.RAILWAY_INGRESS_CIDRS !== undefined;
-}
-app.set('trust proxy', (peer, index) => index === 0 && (!usesStrictRailwayIngress() || isTrustedProxy(peer)));
-let proxyConfiguration;
-let trustedProxyNetworks;
-
-function getTrustedProxyNetworks() {
-  const variable = usesStrictRailwayIngress() ? 'RAILWAY_INGRESS_CIDRS' : 'TRUSTED_PROXY_CIDRS';
-  const configuration = process.env[variable];
-  if (configuration === undefined) return null;
-  if (configuration === proxyConfiguration) return trustedProxyNetworks;
-  proxyConfiguration = configuration;
-  const networks = new BlockList();
-  try {
-    for (const entry of configuration.split(',')) {
-      const parts = entry.trim().split('/');
-      const version = isIP(parts[0]);
-      const prefix = Number(parts[1]);
-      if (parts.length !== 2 || !version || !/^\d+$/.test(parts[1]) || prefix === 0 || prefix > (version === 4 ? 32 : 128)) {
-        throw new Error('Expected comma-separated IPv4/IPv6 CIDRs');
-      }
-      networks.addSubnet(parts[0], prefix, version === 4 ? 'ipv4' : 'ipv6');
-    }
-    trustedProxyNetworks = networks;
-  } catch (error) {
-    console.warn(`WARNING: invalid ${variable}; forwarding headers will be ignored.`, error.message);
-    trustedProxyNetworks = new BlockList();
-  }
-  return trustedProxyNetworks;
+// Deploy this mode only where the Railway HTTP edge is the sole path to the listener.
+function publicEdgeOnly() {
+  return process.env.RAILWAY_PUBLIC_EDGE_ONLY === '1';
 }
 
-function ipCandidates(value) {
-  return (Array.isArray(value) ? value : [value]).flatMap(item => typeof item === 'string' ? item.split(',') : [])
-    .map(item => item.trim().replace(/^::ffff:/i, '').trim()).filter(ip => isIP(ip));
+// Express needs the edge's HTTPS indication for secure admin cookies. Rate
+// limits use our client IP resolver, independently of Express's XFF handling.
+app.set('trust proxy', (_peer, index) => index === 0 && publicEdgeOnly());
+
+function singleIp(value) {
+  if (typeof value !== 'string') return null;
+  const ip = value.trim().replace(/^::ffff:/i, '');
+  return isIP(ip) ? ip : null;
 }
 
-function isTrustedProxy(peer, networks = getTrustedProxyNetworks()) {
-  const ip = ipCandidates(peer)[0];
-  return Boolean(ip && networks?.check(ip, isIP(ip) === 4 ? 'ipv4' : 'ipv6'));
-}
-
-// Compatibility order while dedicated Railway ingress is disabled: valid CF-Connecting-IP, XFF, X-Real-IP, socket. Configured CIDRs gate all
-// headers on the socket peer and traverse XFF right-to-left to the first untrusted
-// hop; left-to-right selection permits spoofed prefixes. Without CIDRs, XFF uses
-// the first valid value for compatibility and is spoofable. Trusted ingress must
-// overwrite CF-Connecting-IP/X-Real-IP and sanitize XFF; CIDRs alone cannot verify CF.
 function getClientIpDetails(req) {
-  const headers = req.headers || {};
-  const socketIp = ipCandidates(req.socket?.remoteAddress)[0] || req.socket?.remoteAddress || null;
-  const socketResult = { ip: socketIp, source: 'socket' };
-  const networks = getTrustedProxyNetworks();
-  if (usesStrictRailwayIngress()) {
-    const unresolved = { ip: null, source: 'unverified-ingress' };
-    if (!isTrustedProxy(socketIp, networks)) return unresolved;
-    const value = headers['x-real-ip'];
-    const realIp = typeof value === 'string' && !value.includes(',') ? ipCandidates(value)[0] : null;
-    return realIp ? { ip: realIp, source: 'x-real-ip' } : unresolved;
-  }
-  const trusted = ip => isTrustedProxy(ip, networks);
-  if (networks && !trusted(socketIp)) return socketResult;
-  const cloudflareIp = ipCandidates(headers['cf-connecting-ip'])[0];
-  if (cloudflareIp) return { ip: cloudflareIp, source: 'cf-connecting-ip' };
-  const forwarded = ipCandidates(headers['x-forwarded-for']);
-  if (networks) forwarded.reverse();
-  const forwardedIp = forwarded.find(ip => !networks || !trusted(ip));
-  if (forwardedIp) return { ip: forwardedIp, source: 'x-forwarded-for' };
-  const realIp = ipCandidates(headers['x-real-ip'])[0];
-  return realIp ? { ip: realIp, source: 'x-real-ip' } : socketResult;
+  const ip = publicEdgeOnly() ? singleIp(req.headers?.['x-real-ip']) : null;
+  return ip ? { ip, source: 'x-real-ip' } : { ip: null, source: 'unverified-ingress' };
 }
 
 function getClientIp(req) {
@@ -115,20 +64,6 @@ function parseFingerprint(value) {
   return typeof value === 'string' && /^[0-9a-f]{8}$/i.test(value) ? value.toLowerCase() : false;
 }
 
-app.use((req, res, next) => {
-  if (process.env.DEBUG_IP === '1') {
-    console.log('DEBUG_IP', {
-      'x-forwarded-for': req.headers['x-forwarded-for'] || null,
-      'socket.remoteAddress': req.socket?.remoteAddress || null,
-      'req.ip': req.ip,
-      'cf-connecting-ip': req.headers['cf-connecting-ip'] || null,
-      'x-real-ip': req.headers['x-real-ip'] || null,
-      clientIp: getClientIp(req),
-      ip_source: getClientIpDetails(req).source
-    });
-  }
-  next();
-});
 app.use(helmet());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -177,12 +112,7 @@ const allowedOrigins = [
 
 // Apply CORS only to API routes. Server-rendered HTML routes (e.g. /admin)
 // should not be blocked by CORS checks and rely on session/CSRF instead.
-const limiterKey = req => {
-  const ip = usesStrictRailwayIngress()
-    ? getClientIp(req) || ipCandidates(req.socket?.remoteAddress)[0]
-    : req.ip;
-  return ip || 'unknown';
-};
+const limiterKey = req => getClientIp(req) || singleIp(req.socket?.remoteAddress) || 'unknown';
 const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200, keyGenerator: limiterKey });
 const leadLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: limiterKey });
 

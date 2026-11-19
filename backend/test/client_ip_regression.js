@@ -1,71 +1,42 @@
 'use strict';
 
-const assert = require('assert');
+const assert = require('node:assert/strict');
 process.env.NODE_ENV = 'test';
-delete process.env.RAILWAY_ENVIRONMENT_ID;
-delete process.env.RAILWAY_INGRESS_CIDRS;
-const { getClientIp, getClientIpDetails } = require('../src/index');
-const request = (headers = {}, remoteAddress = '::ffff:100.64.0.2') => ({ headers, socket: { remoteAddress } });
-const expect = (req, ip, source) => {
-  assert.strictEqual(getClientIp(req), ip);
-  assert.deepStrictEqual(getClientIpDetails(req), { ip, source });
+process.env.RAILWAY_ENVIRONMENT_ID = 'test-environment';
+delete process.env.RAILWAY_PUBLIC_EDGE_ONLY;
+
+const app = require('../src/index');
+const { getClientIpDetails } = app;
+const request = (headers, remoteAddress = '100.64.0.2') => ({ headers, socket: { remoteAddress } });
+const unresolved = { ip: null, source: 'unverified-ingress' };
+const forged = {
+  host: 'jeremyavalos-production.up.railway.app',
+  'x-railway-edge': 'test1',
+  'x-forwarded-proto': 'https',
+  'x-real-ip': '198.51.100.10',
+  'x-forwarded-for': '198.51.100.11',
+  'cf-connecting-ip': '198.51.100.12',
+  forwarded: 'for=198.51.100.13'
 };
 
-delete process.env.TRUSTED_PROXY_CIDRS;
-expect(request({ 'x-forwarded-for': 'bad, ::ffff:198.51.100.1, 100.64.0.1', 'x-real-ip': '192.0.2.1' }), '198.51.100.1', 'x-forwarded-for');
-expect(request({ 'cf-connecting-ip': 'invalid', 'x-forwarded-for': 'invalid', 'x-real-ip': ' ::ffff:192.0.2.2 ' }), '192.0.2.2', 'x-real-ip');
-expect(request({ 'cf-connecting-ip': ['bad', ' 2001:db8::1 '] }), '2001:db8::1', 'cf-connecting-ip');
-expect(request({}, 'not-an-ip'), 'not-an-ip', 'socket');
-expect(request({}), '100.64.0.2', 'socket');
-expect({}, null, 'socket');
+for (const peer of ['100.64.0.2', '84.17.1.4', '152.233.1.4', '10.0.0.2', 'fd12::2', '127.0.0.1', '2001:db8::1']) {
+  assert.deepEqual(getClientIpDetails(request(forged, peer)), unresolved);
+  assert.equal(app.get('trust proxy fn')(peer, 0), false);
+}
 
-process.env.TRUSTED_PROXY_CIDRS = '100.64.0.0/10, 2001:db8:abcd::/48';
-expect(request({ 'x-forwarded-for': '203.0.113.99, 198.51.100.1, 100.64.0.1' }), '198.51.100.1', 'x-forwarded-for');
-expect(request({ 'x-forwarded-for': '203.0.113.99, bad, ::ffff:198.51.100.1, 100.127.255.255' }), '198.51.100.1', 'x-forwarded-for');
-expect(request({ 'cf-connecting-ip': '192.0.2.8', 'x-forwarded-for': '198.51.100.1' }), '192.0.2.8', 'cf-connecting-ip');
-expect(request({ 'cf-connecting-ip': 'bad', 'x-forwarded-for': '198.51.100.1' }), '198.51.100.1', 'x-forwarded-for');
-expect(request({ 'x-forwarded-for': '100.64.0.1, 100.127.255.255', 'x-real-ip': '192.0.2.8' }), '192.0.2.8', 'x-real-ip');
-expect(request({ 'x-forwarded-for': '100.64.0.1, 100.127.255.255' }), '100.64.0.2', 'socket');
-for (const remote of ['100.63.255.255', '100.128.0.0', '198.51.100.99']) {
-  expect(request({ 'cf-connecting-ip': '192.0.2.8', 'x-forwarded-for': '192.0.2.9', 'x-real-ip': '192.0.2.10' }, remote), remote, 'socket');
+process.env.RAILWAY_PUBLIC_EDGE_ONLY = '1';
+// Model the headers at the container after the public edge. Railway's edge behavior is tested separately in staging.
+for (const [value, expected] of [['203.0.113.44', '203.0.113.44'], ['2001:db8::44', '2001:db8::44'], [' ::FFFF:203.0.113.44 ', '203.0.113.44']]) {
+  assert.deepEqual(getClientIpDetails(request({ ...forged, 'x-real-ip': value })), { ip: expected, source: 'x-real-ip' });
 }
-expect(request({ 'x-forwarded-for': '203.0.113.99, 2001:db8:1::1, 2001:db8:abcd::2' }, '2001:db8:abcd::3'), '2001:db8:1::1', 'x-forwarded-for');
-const originalWarn = console.warn;
-const warnings = [];
-console.warn = message => warnings.push(message);
-try {
-  for (const value of ['', 'invalid', '100.64.0.0/33', '100.64.0.0/10,invalid', '2001:db8::/129']) {
-    process.env.TRUSTED_PROXY_CIDRS = value;
-    expect(request({ 'cf-connecting-ip': '192.0.2.8', 'x-forwarded-for': '192.0.2.9' }), '100.64.0.2', 'socket');
-  }
-  assert.strictEqual(warnings.length, 5);
-} finally {
-  console.warn = originalWarn;
-  delete process.env.TRUSTED_PROXY_CIDRS;
+for (const value of [undefined, '', 'invalid', '198.51.100.1:443', '198.51.100.1, 198.51.100.2', ['198.51.100.1']]) {
+  assert.deepEqual(getClientIpDetails(request({ ...forged, 'x-real-ip': value })), unresolved);
 }
-console.log('Client IP regression passed: spoofed XFF, untrusted socket/CF, trusted CF, IPv4/IPv6 CIDRs, invalid headers/configuration and source attribution');
-
-process.env.RAILWAY_ENVIRONMENT_ID = 'simulated-railway-production';
-const railwayHeaders = { 'x-real-ip': '192.0.2.10', 'x-forwarded-for': '198.51.100.1', 'cf-connecting-ip': '192.0.2.8' };
-try {
-  expect(request(railwayHeaders), '192.0.2.8', 'cf-connecting-ip');
-  expect(request({ 'x-forwarded-for': '198.51.100.1', 'x-real-ip': '192.0.2.10' }), '198.51.100.1', 'x-forwarded-for');
-  process.env.TRUSTED_PROXY_CIDRS = '100.64.0.0/10,84.17.0.0/16,152.233.0.0/16';
-  process.env.RAILWAY_INGRESS_CIDRS = '';
-  expect(request(railwayHeaders), null, 'unverified-ingress');
-  process.env.RAILWAY_INGRESS_CIDRS = '100.64.0.2/32,2001:db8:abcd::3/128';
-  expect(request(railwayHeaders), '192.0.2.10', 'x-real-ip');
-  expect(request({ ...railwayHeaders, 'x-real-ip': '2001:db8::8' }, '2001:db8:abcd::3'), '2001:db8::8', 'x-real-ip');
-  expect(request({ ...railwayHeaders, 'x-real-ip': '::ffff:84.17.1.25' }), '84.17.1.25', 'x-real-ip');
-  for (const peer of ['192.0.2.99', '100.64.0.3', '84.17.1.25', '152.233.1.25']) {
-    expect(request(railwayHeaders, peer), null, 'unverified-ingress');
-  }
-  for (const value of [undefined, 'invalid', '192.0.2.11, 192.0.2.10', ['192.0.2.10']]) {
-    expect(request({ ...railwayHeaders, 'x-real-ip': value }), null, 'unverified-ingress');
-  }
-} finally {
-  delete process.env.RAILWAY_INGRESS_CIDRS;
-  delete process.env.RAILWAY_ENVIRONMENT_ID;
-  delete process.env.TRUSTED_PROXY_CIDRS;
-}
-console.log('Railway ingress regression passed: explicit allowlist, trusted X-Real-IP only, malformed and untrusted headers ignored');
+// With validated Cloudflare IPv4, Railway has already promoted the visitor IP into X-Real-IP.
+assert.deepEqual(getClientIpDetails(request({ 'x-real-ip': '192.0.2.27', 'cf-connecting-ip': '192.0.2.27' })), { ip: '192.0.2.27', source: 'x-real-ip' });
+// With an upstream IPv6 proxy the edge may see only that proxy. CF headers never override it.
+assert.deepEqual(getClientIpDetails(request({ 'x-real-ip': '2001:db8::99', 'cf-connecting-ip': '192.0.2.27' })), { ip: '2001:db8::99', source: 'x-real-ip' });
+assert.equal(app.get('trust proxy fn')('100.64.0.2', 0), true);
+assert.equal(app.get('trust proxy fn')('100.64.0.2', 1), false);
+delete process.env.RAILWAY_PUBLIC_EDGE_ONLY;
+console.log('Public-edge X-Real-IP, IPv4/IPv6, Cloudflare precedence and private forwarded-header isolation passed');

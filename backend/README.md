@@ -21,9 +21,7 @@ Game routes and dashboard components are retired. Existing game schemas and hist
 - `CORS_ORIGIN` — allowed frontend origin.
 - `BACKEND_PUBLIC_URL` — optional public URL used by CORS.
 - `IPINFO_TOKEN` — optional IPinfo token for approximate, cached geolocation.
-- `TRUSTED_PROXY_CIDRS` — existing compatibility allowlist. Used only while `RAILWAY_INGRESS_CIDRS` is absent.
-- `RAILWAY_INGRESS_CIDRS` — optional comma-separated immediate Railway ingress peers verified for this service. Defining it selects the dedicated ingress policy.
-- `DEBUG_IP=1` — temporarily log request IP selection details during diagnosis.
+- `RAILWAY_PUBLIC_EDGE_ONLY=1` — declares that every caller reaching this listener has passed through the Railway public HTTP edge. Enable only after verifying isolation as described below.
 
 The analytics API records the selected `ip_source`, which identifies the header or socket used, not a person's identity. IP-derived location is approximate.
 
@@ -74,16 +72,16 @@ npm run test:integration
 
 ## Railway ingress
 
-When `RAILWAY_INGRESS_CIDRS` is absent the service retains its deployed IP selection order. To switch policies, set that variable to the narrow, verified socket peer networks for this service. That policy ignores `TRUSTED_PROXY_CIDRS`, `CF-Connecting-IP` and `X-Forwarded-For`. Keep historical DataCamp/CDN77 ranges in the historical marking tool. Entries in that tool establish no trust in an incoming peer.
+Railway's public HTTP edge replaces caller-supplied `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. Railway does not provide stable edge-peer CIDRs or a signed request marker. Internal and TCP routes bypass HTTP sanitization. The public domain, `Host`, `X-Railway-Edge` and apparent peer address do not establish that a request passed the edge.
 
-In the dedicated policy, analytics accepts one syntactically valid `X-Real-IP` from an allowlisted socket peer. With an unlisted peer or a missing, malformed or duplicate value, the event is recorded with no visitor IP and `ip_source=unverified-ingress`. The request still counts and its first-party visitor ID, attribution and session grouping work as usual. The IP limiter uses the socket peer in that case. Ingress CIDRs also gate Express trust in the HTTPS-terminating peer, so verify secure login and the rate limiter in staging before enabling the policy. A forwarded IP remains ineligible for crawler origin verification.
+Use a backend deployment whose listener is reachable exclusively through Railway's public HTTP edge. After confirming that boundary, set `RAILWAY_PUBLIC_EDGE_ONLY=1`. Analytics then accepts one valid IPv4 or IPv6 address from `X-Real-IP`. The app does not consult `X-Forwarded-For` or `CF-Connecting-IP` to select a visitor IP. For confirmed Cloudflare IPv4 ingress, Railway can supply the original visitor in `X-Real-IP`. Cloudflare IPv6 upstream behavior is unconfirmed. A VPN or a proxy can still make the selected address represent its exit node.
 
-Railway documents `X-Real-IP` as identifying the remote client IP. Obtain answers for the following before enabling the dedicated policy:
+On a private or mixed listener, leave the setting unset. That listener cannot assert a visitor IP and records `unverified-ingress` without a visitor IP. The same applies if the public listener receives an invalid, duplicated or absent `X-Real-IP`. These events still retain visitor ID, attribution and session grouping. The limiter falls back to the socket peer. Admin running behind TLS termination requires the public-edge mode for Express to trust the edge's HTTPS indication. Starting this candidate behind Railway's HTTP edge with the flag unset can prevent secure admin login and suppress new IP enrichment. Keep production on the current release until the topology is verified. Neither legacy `TRUSTED_PROXY_CIDRS` nor the retired review-branch `RAILWAY_INGRESS_CIDRS` activates this policy. DataCamp/CDN77 ranges are used only by the historical marking tool.
 
-1. Does the public edge discard every incoming `X-Real-IP` instance and replace it with exactly one value derived from the network connection, including requests with duplicate fields or an upstream CDN? If a CDN is present, whose address does Railway emit?
-2. Which socket peers can reach this service through the public ingress, how stable are those peer ranges across regions and failover, and are the ranges exclusive to Railway ingress? How can private networking, TCP proxy or other alternate paths reach the same listener, and are they excluded from the verified peer ranges?
-3. Does the public proxy replace the forwarded HTTPS protocol header on each route used by the dashboard? What happens to incoming `X-Forwarded-For` and `CF-Connecting-IP` in the current configuration?
+Before changing production:
 
-Validate a staging request path matching production, using IPv4 and IPv6 when available. Compare the resulting source and whether it matches the expected network exit, including VPN and frontend-access cases. Use only boolean comparisons or source labels in diagnostics, with no raw addresses or header values. Keep the deployed selection policy until Railway's answers and the results agree. Once the dedicated policy is proven in normal operation, retire the compatibility code in a separate release.
+1. In Railway, list all services, private sandboxes, replicas, public HTTP domains and TCP proxies in the target environment. Confirm that no other service, including a database or worker, can initiate a connection that bypasses the HTTP edge to the backend listener. Also check sidecars, tunnels and local port forwarding. A private DNS record or a different port is insufficient evidence of isolation.
+2. If a bypass path exists, isolate the public API at the network/environment level or use an authenticated gateway with separately verified transport before enabling forwarded IP trust. Preserve access to the existing database and verify the same session and IPinfo configuration.
+3. In a staging environment with the same boundary, verify that public requests receive the correct edge-derived IP and that alternate paths cannot reach the public listener. Verify generated and custom domains actually in use, direct IPv4 and IPv6, Cloudflare where applicable, and secure admin login and rate limits. Record only source labels or boolean results. If an alternate path must reach a backend listener, test it with public-edge trust disabled.
 
-[Railway public networking headers](https://docs.railway.com/networking/public-networking/specs-and-limits) · [Railway edge networking](https://docs.railway.com/networking/edge-networking)
+[Railway staff on the public-edge contract](https://station.railway.com/questions/need-authoritative-client-ip-proxy-tru-090eac86) · [Railway private networking](https://docs.railway.com/networking/private-networking/how-it-works)
