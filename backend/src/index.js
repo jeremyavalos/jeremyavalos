@@ -179,26 +179,17 @@ const limiterKey = req => (usesStrictRailwayIngress() ? getClientIp(req) : req.i
 const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200, keyGenerator: limiterKey });
 const leadLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: limiterKey });
 
-const apiCors = cors({
-  origin: (origin, cb) => {
-    // Allow requests with no Origin (server-to-server or curl)
-    if (!origin) return cb(null, true);
-    // Reject literal 'null' Origins for API requests
-    if (origin === 'null') {
-      try { console.warn('CORS: rejected origin ->', origin); } catch (e) {}
-      return cb(new Error('Not allowed by CORS'));
-    }
-    if (allowedOrigins.includes(origin)) return cb(null, true);
-    try { console.warn('CORS: rejected origin ->', origin); } catch (e) {}
-    return cb(new Error('Not allowed by CORS'));
-  },
-  credentials: true
-});
+function requireAllowedOrigin(req, res, next) {
+  const origin = req.get('Origin');
+  if (origin && !allowedOrigins.includes(origin)) {
+    console.warn('CORS: rejected origin ->', origin);
+    return res.status(403).json({ error: 'Not allowed by CORS' });
+  }
+  next();
+}
 
-// Mount CORS and rate limiting only for /api routes
-app.use('/api', apiCors, apiLimiter);
-
-// (apiLimiter and /api mount moved above with apiCors)
+// Validate the origin before reflecting it in the CORS headers.
+app.use('/api', requireAllowedOrigin, cors({ origin: true, credentials: true }), apiLimiter);
 
 // Retention: remove analytics older than 90 days on startup, and run daily.
 async function cleanExpiredAnalytics() {
