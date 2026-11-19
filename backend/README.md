@@ -21,7 +21,7 @@ Game routes and dashboard components are retired. Existing game schemas and hist
 - `CORS_ORIGIN` — allowed frontend origin.
 - `BACKEND_PUBLIC_URL` — optional public URL used by CORS.
 - `IPINFO_TOKEN` — optional IPinfo token for approximate, cached geolocation.
-- `TRUSTED_PROXY_CIDRS` — comma-separated trusted ingress networks. Required for forwarded IP and HTTPS session detection on Railway. Outside Railway, leaving it unset enables the older compatibility behavior.
+- `TRUSTED_PROXY_CIDRS` — comma-separated trusted ingress networks. Used to validate socket peers. With the optional Railway mode below, an allowlist is required for forwarding and HTTPS session detection.
 - `DEBUG_IP=1` — temporarily log request IP selection details during diagnosis.
 
 The analytics API records the selected `ip_source`, which identifies the header or socket used, not a person's identity. IP-derived location is approximate.
@@ -73,8 +73,8 @@ npm run test:integration
 
 ## Railway ingress
 
-Railway mode is selected by `RAILWAY_ENVIRONMENT_ID`. Set `RAILWAY_TRUST_X_REAL_IP=1` to exercise the same policy in an isolated environment. Before deployment, configure `TRUSTED_PROXY_CIDRS` for the immediate ingress peers observed for this service and confirm that ingress replaces `X-Real-IP`. Use the ingress peers seen by the app, which can differ from Railway's public edge addresses.
+The default preserves the existing order of Cloudflare, X-Forwarded-For, X-Real-IP and socket. Railway metadata alone does not change this selection. Before enabling the optional `RAILWAY_TRUST_X_REAL_IP=1` mode, configure `TRUSTED_PROXY_CIDRS` for the immediate ingress peers observed for this service and confirm that ingress replaces `X-Real-IP`. Use the ingress peers seen by the app, which can differ from Railway's public edge addresses.
 
-On Railway, forwarded client IP detection and rate limiting use a single valid `X-Real-IP` from an allowlisted socket peer. Without a match, the socket address is used. Secure admin cookies also require Express to trust the HTTPS-terminating peer. A missing or inaccurate allowlist can group clients under the same address and prevent the admin session from being set. The crawler verifier requires a direct public socket IP even when a forwarded address is accepted for reporting.
+In strict Railway mode, forwarded client IP detection and rate limiting use a single valid `X-Real-IP` from an allowlisted socket peer. Without a match, the socket address is used. Secure admin cookies also require Express to trust the HTTPS-terminating peer. A missing or inaccurate allowlist can group clients under the same address and prevent the admin session from being set. The crawler verifier requires a direct public socket IP even when a forwarded address is accepted for reporting.
 
 Use the [Railway public networking header reference](https://docs.railway.com/networking/public-networking/specs-and-limits) when validating the active ingress configuration.

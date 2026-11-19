@@ -45,9 +45,12 @@ try {
 }
 console.log('Client IP regression passed: spoofed XFF, untrusted socket/CF, trusted CF, IPv4/IPv6 CIDRs, invalid headers/configuration and source attribution');
 
-process.env.RAILWAY_TRUST_X_REAL_IP = '1';
+process.env.RAILWAY_ENVIRONMENT_ID = 'simulated-railway-production';
 const railwayHeaders = { 'x-real-ip': '192.0.2.10', 'x-forwarded-for': '198.51.100.1', 'cf-connecting-ip': '192.0.2.8' };
 try {
+  expect(request(railwayHeaders), '192.0.2.8', 'cf-connecting-ip');
+  expect(request({ 'x-forwarded-for': '198.51.100.1', 'x-real-ip': '192.0.2.10' }), '198.51.100.1', 'x-forwarded-for');
+  process.env.RAILWAY_TRUST_X_REAL_IP = '1';
   expect(request(railwayHeaders), '100.64.0.2', 'socket');
   process.env.TRUSTED_PROXY_CIDRS = '100.64.0.2/32,2001:db8:abcd::/48';
   expect(request(railwayHeaders), '192.0.2.10', 'x-real-ip');
@@ -58,6 +61,7 @@ try {
   }
 } finally {
   delete process.env.RAILWAY_TRUST_X_REAL_IP;
+  delete process.env.RAILWAY_ENVIRONMENT_ID;
   delete process.env.TRUSTED_PROXY_CIDRS;
 }
 console.log('Railway ingress regression passed: explicit allowlist, trusted X-Real-IP only, malformed and untrusted headers ignored');

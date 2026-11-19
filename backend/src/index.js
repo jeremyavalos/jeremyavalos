@@ -31,10 +31,10 @@ function describeEvent(event) {
 const geolocation = createGeolocationService({ db, token: process.env.IPINFO_TOKEN });
 
 const app = express();
-function usesRailwayIngress() {
-  return Boolean(process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_TRUST_X_REAL_IP === '1');
+function usesStrictRailwayIngress() {
+  return process.env.RAILWAY_TRUST_X_REAL_IP === '1';
 }
-app.set('trust proxy', (peer, index) => index === 0 && (!usesRailwayIngress() || isTrustedProxy(peer)));
+app.set('trust proxy', (peer, index) => index === 0 && (!usesStrictRailwayIngress() || isTrustedProxy(peer)));
 let proxyConfiguration;
 let trustedProxyNetworks;
 
@@ -82,7 +82,7 @@ function getClientIpDetails(req) {
   const socketIp = ipCandidates(req.socket?.remoteAddress)[0] || req.socket?.remoteAddress || null;
   const socketResult = { ip: socketIp, source: 'socket' };
   const networks = getTrustedProxyNetworks();
-  if (usesRailwayIngress()) {
+  if (usesStrictRailwayIngress()) {
     if (!isTrustedProxy(socketIp, networks)) return socketResult;
     const value = headers['x-real-ip'];
     const realIp = typeof value === 'string' && !value.includes(',') ? ipCandidates(value)[0] : null;
@@ -175,7 +175,7 @@ const allowedOrigins = [
 
 // Apply CORS only to API routes. Server-rendered HTML routes (e.g. /admin)
 // should not be blocked by CORS checks and rely on session/CSRF instead.
-const limiterKey = req => (usesRailwayIngress() ? getClientIp(req) : req.ip) || 'unknown';
+const limiterKey = req => (usesStrictRailwayIngress() ? getClientIp(req) : req.ip) || 'unknown';
 const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200, keyGenerator: limiterKey });
 const leadLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: limiterKey });
 
