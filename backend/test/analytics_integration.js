@@ -2,6 +2,7 @@
 
 const assert = require('assert');
 const { randomUUID, randomBytes } = require('crypto');
+const { Resolver } = require('node:dns').promises;
 assert(process.env.TEST_DATABASE_URL, 'TEST_DATABASE_URL must point to a disposable local PostgreSQL instance');
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 process.env.NODE_ENV = 'test';
@@ -16,7 +17,7 @@ const db = require('../src/db');
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const visitors = [randomUUID(), randomUUID()];
+  const visitors = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   const fingerprint = randomBytes(4).toString('hex');
   const track = (payload, headers = {}) => fetch(`${base}/api/analytics/track`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(payload)
@@ -55,6 +56,117 @@ const db = require('../src/db');
     assert.strictEqual((await fetch(`${base}/api/admin/fingerprint/invalid`, { headers })).status, 400);
     const profile = await (await fetch(`${base}/api/admin/visitors/${visitors[0]}`, { headers })).json();
     assert(profile.visitor.recent_visits.some(event => event.fingerprint === fingerprint));
+    const reviewVisitor = visitors[2];
+    const historicalDate = '2026-01-01T10:00:00.000Z';
+    const chromeOS = 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36';
+    const historical = await db.query(`INSERT INTO analytics_events
+      (visitor_id, created_at, path, ref, event_type, user_agent, device_name, browser)
+      VALUES ($1, $2, '/work', 'analytics-qa', 'page_view', $3, 'Unknown', 'Chrome') RETURNING *`,
+      [reviewVisitor, historicalDate, chromeOS]);
+    const reducedUa = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36';
+    const hintTrack = await track({ visitor_id: reviewVisitor, path: '/work', ref: 'analytics-qa', utm_source: 'qa' }, {
+      'user-agent': reducedUa,
+      'sec-ch-ua': '"Chromium";v="140", "Microsoft Edge";v="140", "Not A Brand";v="99"',
+      'sec-ch-ua-platform': '"Android"',
+      'sec-ch-ua-mobile': '?0'
+    });
+    assert.equal(hintTrack.status, 200);
+    const returning = await hintTrack.json();
+    assert.equal(returning.returning_visitor, true);
+    assert.equal(returning.returning_context.browser, 'Edge 140');
+    const click = await track({ visitor_id: reviewVisitor, path: '/#contact', event_type: 'contact_opened' }, {
+      'user-agent': 'ExampleClient/1.0'
+    });
+    assert.equal(click.status, 200);
+    const spoof = await track({ visitor_id: reviewVisitor, path: '/work', ref: 'analytics-qa', event_type: 'page_view' }, {
+      'user-agent': `${reducedUa} (compatible; Googlebot/2.1)`, 'x-forwarded-for': '66.249.66.1'
+    });
+    assert.equal(spoof.status, 200);
+    const read = async path => {
+      const response = await fetch(base + path, { headers });
+      assert.equal(response.status, 200, path);
+      return response.json();
+    };
+    const overview = (await read('/api/admin/overview')).overview;
+    const detailed = (await read(`/api/admin/visitors/${reviewVisitor}`)).visitor;
+    assert.equal(detailed.total_visits, 4);
+    assert.equal(detailed.session_count, 2);
+    assert.deepEqual(detailed.sessions.map(session => session.event_count), [1, 3]);
+    assert.equal(detailed.latest_device.identification.device_name, 'Unknown');
+    assert.match(detailed.latest_device.identification.reasons.browser, /declares a crawler/);
+    assert.equal(detailed.latest_device.traffic.traffic, 'Suspected Automation');
+    assert.match(detailed.latest_device.traffic.why, /No trusted/);
+    assert.equal(detailed.recent_visits[1].traffic.traffic, 'Likely Human');
+    assert.equal(detailed.recent_visits[2].traffic.traffic, 'Unknown');
+    assert.deepEqual(detailed.last_device_recognized, { value: 'ChromeOS device', created_at: historicalDate });
+    assert.equal(detailed.last_browser_recognized.value, 'Edge');
+    assert.equal(detailed.last_browser_recognized.version, '140');
+    assert(detailed.last_seen > detailed.last_browser_recognized.created_at);
+    assert.equal(detailed.acquisition.ref, 'analytics-qa');
+    assert.equal(detailed.recent_source.source, 'qa');
+    const listed = (await read('/api/admin/visitors')).visitors.find(visitor => visitor.visitor_id === reviewVisitor);
+    assert.equal(listed.traffic.traffic, 'Suspected Automation');
+    assert.equal(listed.visits, 4);
+    const attribution = await read('/api/admin/tracking/analytics-qa');
+    assert.equal(attribution.pagination.total, 3);
+    assert(attribution.referral.events.some(event => event.utm_source === 'qa' && event.identification.browser === 'Edge'));
+    assert.equal((await read('/api/admin/ips/66.249.66.1')).ip.events[0].traffic.traffic, 'Suspected Automation');
+    assert.deepStrictEqual((await read('/api/admin/overview')).overview, overview);
+    assert.deepStrictEqual((await db.query('SELECT * FROM analytics_events WHERE id = $1', [historical.rows[0].id])).rows, historical.rows);
+    console.log('Identification, historical read-only projection, dashboard, attribution, sessions and returning visits passed');
+
+    const parserVisitor = visitors[3];
+    const parserCases = [
+      ['firefox', 'Mozilla/5.0 (X11; Linux x86_64; rv:142.0) Gecko/20100101 Firefox/142.0', 'Linux PC', 'Firefox'],
+      ['safari', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.6 Safari/605.1.15', 'Mac', 'Safari'],
+      ['empty', '', 'Unknown', 'Unknown'],
+      ['tv', reducedUa.replace('Android 10; K', 'Android 12; TV'), 'Android TV', 'Chrome'],
+      ['samsung', `${reducedUa} SamsungBrowser/24.0`, 'Unknown', 'Samsung Internet'],
+      ['android-webview', reducedUa.replace('Android 10; K', 'Android 13; wv'), 'Unknown', 'Android WebView'],
+      ['ios-webview', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148', 'iPhone', 'iOS WebView'],
+      ['headless', 'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/140.0.0.0', 'Linux PC', 'Headless Chrome']
+    ];
+    for (const [path, ua] of parserCases) {
+      const response = await track({ visitor_id: parserVisitor, path: `/${path}` }, { 'user-agent': ua });
+      assert.equal(response.status, 200, path);
+    }
+    const parserProfile = (await read(`/api/admin/visitors/${parserVisitor}`)).visitor;
+    for (const [path, , device, browser] of parserCases) {
+      const event = parserProfile.recent_visits.find(entry => entry.path === `/${path}`);
+      assert.equal(event.device_name, device, path);
+      assert.equal(event.browser, browser, path);
+      assert.equal(event.identification.device_name, device, path);
+      assert.equal(event.identification.browser, browser, path);
+    }
+    assert.equal(parserProfile.recent_visits.find(event => event.path === '/headless').traffic.traffic, 'Suspected Automation');
+    // Seed a direct peer and stub DNS to test the verified path without external requests.
+    const originalReverse = Resolver.prototype.reverse;
+    const originalResolve4 = Resolver.prototype.resolve4;
+    try {
+      Resolver.prototype.reverse = async ip => {
+        assert.equal(ip, '66.249.66.1');
+        return ['crawl-66-249-66-1.googlebot.com'];
+      };
+      Resolver.prototype.resolve4 = async hostname => {
+        assert.equal(hostname, 'crawl-66-249-66-1.googlebot.com');
+        return ['66.249.66.1'];
+      };
+      await db.query(`INSERT INTO analytics_events (visitor_id, path, ip, ip_source, user_agent)
+        VALUES ($1, '/verified-test', '66.249.66.1', 'socket', 'Googlebot/2.1')`, [parserVisitor]);
+      const profileUrl = `/api/admin/visitors/${parserVisitor}`;
+      const firstRead = (await read(profileUrl)).visitor;
+      assert.match(firstRead.latest_device.traffic.why, /pending/);
+      const verified = (await read(profileUrl)).visitor;
+      assert.equal(verified.latest_device.traffic.traffic, 'Known Bot');
+      assert.equal(verified.latest_device.traffic.confidence, 'High');
+      assert.equal((await read(`/api/admin/visitors/${reviewVisitor}`)).visitor.latest_device.traffic.traffic, 'Suspected Automation');
+    } finally {
+      Resolver.prototype.reverse = originalReverse;
+      Resolver.prototype.resolve4 = originalResolve4;
+    }
+    console.log('Browser ingestion cases and verified bot projection with isolated DNS fixtures passed');
+
+
     process.env.TRUSTED_PROXY_CIDRS = '127.0.0.1/32,100.64.0.0/10';
     const cases = [
       [{ 'cf-connecting-ip': '192.0.2.10', 'x-forwarded-for': '192.0.2.11' }, '192.0.2.10', 'cf-connecting-ip'],

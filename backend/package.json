@@ -10,7 +10,7 @@
     "dev": "nodemon src/index.js",
     "migrate": "node src/migrate.js",
     "migrate:node": "node src/migrate.js",
-    "test:admin": "node test/geolocation_regression.js && node test/user_agent_regression.js && node test/returning_popup_regression.js && node test/admin_analytics_regression.js"
+    "test:admin": "node test/geolocation_regression.js && node test/user_agent_regression.js && node test/traffic_regression.js && node test/returning_popup_regression.js && node test/admin_analytics_regression.js"
   },
   "engines": {
     "node": ">=18"
