@@ -3,7 +3,7 @@
 const assert = require('assert');
 process.env.NODE_ENV = 'test';
 delete process.env.RAILWAY_ENVIRONMENT_ID;
-delete process.env.RAILWAY_TRUST_X_REAL_IP;
+delete process.env.RAILWAY_INGRESS_CIDRS;
 const { getClientIp, getClientIpDetails } = require('../src/index');
 const request = (headers = {}, remoteAddress = '::ffff:100.64.0.2') => ({ headers, socket: { remoteAddress } });
 const expect = (req, ip, source) => {
@@ -50,17 +50,21 @@ const railwayHeaders = { 'x-real-ip': '192.0.2.10', 'x-forwarded-for': '198.51.1
 try {
   expect(request(railwayHeaders), '192.0.2.8', 'cf-connecting-ip');
   expect(request({ 'x-forwarded-for': '198.51.100.1', 'x-real-ip': '192.0.2.10' }), '198.51.100.1', 'x-forwarded-for');
-  process.env.RAILWAY_TRUST_X_REAL_IP = '1';
-  expect(request(railwayHeaders), '100.64.0.2', 'socket');
-  process.env.TRUSTED_PROXY_CIDRS = '100.64.0.2/32,2001:db8:abcd::/48';
+  process.env.TRUSTED_PROXY_CIDRS = '100.64.0.0/10,84.17.0.0/16,152.233.0.0/16';
+  process.env.RAILWAY_INGRESS_CIDRS = '';
+  expect(request(railwayHeaders), null, 'unverified-ingress');
+  process.env.RAILWAY_INGRESS_CIDRS = '100.64.0.2/32,2001:db8:abcd::3/128';
   expect(request(railwayHeaders), '192.0.2.10', 'x-real-ip');
   expect(request({ ...railwayHeaders, 'x-real-ip': '2001:db8::8' }, '2001:db8:abcd::3'), '2001:db8::8', 'x-real-ip');
-  expect(request(railwayHeaders, '192.0.2.99'), '192.0.2.99', 'socket');
+  expect(request({ ...railwayHeaders, 'x-real-ip': '::ffff:84.17.1.25' }), '84.17.1.25', 'x-real-ip');
+  for (const peer of ['192.0.2.99', '100.64.0.3', '84.17.1.25', '152.233.1.25']) {
+    expect(request(railwayHeaders, peer), null, 'unverified-ingress');
+  }
   for (const value of [undefined, 'invalid', '192.0.2.11, 192.0.2.10', ['192.0.2.10']]) {
-    expect(request({ ...railwayHeaders, 'x-real-ip': value }), '100.64.0.2', 'socket');
+    expect(request({ ...railwayHeaders, 'x-real-ip': value }), null, 'unverified-ingress');
   }
 } finally {
-  delete process.env.RAILWAY_TRUST_X_REAL_IP;
+  delete process.env.RAILWAY_INGRESS_CIDRS;
   delete process.env.RAILWAY_ENVIRONMENT_ID;
   delete process.env.TRUSTED_PROXY_CIDRS;
 }

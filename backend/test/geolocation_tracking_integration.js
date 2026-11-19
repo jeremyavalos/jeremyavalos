@@ -12,7 +12,7 @@ process.env.ADMIN_USERNAME = 'geo-tracking-test';
 process.env.ADMIN_PASSWORD_HASH = 'local-password';
 process.env.IPINFO_TOKEN = 'synthetic-test-token';
 process.env.TRUSTED_PROXY_CIDRS = '127.0.0.1/32';
-delete process.env.RAILWAY_TRUST_X_REAL_IP;
+delete process.env.RAILWAY_INGRESS_CIDRS;
 
 const locations = new Map([
   ['198.51.100.40', { country: 'MX', region: 'Quintana Roo', city: 'Cancún', timezone: 'America/Cancun', org: 'AS64501 Example ISP' }],
@@ -99,7 +99,24 @@ const db = require('../src/db');
     assert.equal(ipDetail.total_visits, 2);
     const referral = (await read('/api/admin/tracking/' + visitor)).referral;
     assert.equal(referral.events[0].city, merida.city);
-    console.log('Geolocation is preserved through Railway metadata, Cloudflare/XFF, cache, returning visits, sessions and admin attribution.');
+    process.env.RAILWAY_INGRESS_CIDRS = '127.0.0.1/32';
+    const strict = await track({ ...cf, 'x-real-ip': merida.ip }, '/verified-ingress');
+    assert.equal(strict.returning_visitor, true);
+    assert.equal(strict.returning_context.network, merida.asn_org);
+    await waitForLocation('/verified-ingress', { ...merida, ip_source: 'x-real-ip' });
+    const unresolved = await track({ 'cf-connecting-ip': cancun.ip, 'x-forwarded-for': merida.ip }, '/unverified-ingress');
+    assert.equal(unresolved.returning_visitor, true);
+    assert.equal(unresolved.returning_context.ip, null);
+    assert.equal(unresolved.returning_context.city, null);
+    const strictProfile = (await read('/api/admin/visitors/' + visitor)).visitor;
+    assert.equal(strictProfile.total_visits, 5);
+    assert.equal(strictProfile.session_count, 1);
+    assert.equal(strictProfile.acquisition.ref, visitor);
+    assert.equal(strictProfile.recent_visits[0].ip_source, 'unverified-ingress');
+    assert.equal(strictProfile.recent_visits[0].ip, null);
+    assert.equal(strictProfile.recent_visits[0].city, null);
+    assert.deepEqual(lookedUp, [cancun.ip, merida.ip]);
+    console.log('Geolocation, cache, sessions, returning visits and attribution passed in compatibility and dedicated ingress modes.');
   } finally {
     await db.query('DELETE FROM analytics_events WHERE visitor_id = $1', [visitor]);
     await db.query('DELETE FROM ip_geolocation_cache WHERE ip = ANY($1::inet[])', [[...locations.keys()]]);

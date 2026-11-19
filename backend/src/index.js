@@ -32,14 +32,15 @@ const geolocation = createGeolocationService({ db, token: process.env.IPINFO_TOK
 
 const app = express();
 function usesStrictRailwayIngress() {
-  return process.env.RAILWAY_TRUST_X_REAL_IP === '1';
+  return process.env.RAILWAY_INGRESS_CIDRS !== undefined;
 }
 app.set('trust proxy', (peer, index) => index === 0 && (!usesStrictRailwayIngress() || isTrustedProxy(peer)));
 let proxyConfiguration;
 let trustedProxyNetworks;
 
 function getTrustedProxyNetworks() {
-  const configuration = process.env.TRUSTED_PROXY_CIDRS;
+  const variable = usesStrictRailwayIngress() ? 'RAILWAY_INGRESS_CIDRS' : 'TRUSTED_PROXY_CIDRS';
+  const configuration = process.env[variable];
   if (configuration === undefined) return null;
   if (configuration === proxyConfiguration) return trustedProxyNetworks;
   proxyConfiguration = configuration;
@@ -56,7 +57,7 @@ function getTrustedProxyNetworks() {
     }
     trustedProxyNetworks = networks;
   } catch (error) {
-    console.warn('WARNING: invalid TRUSTED_PROXY_CIDRS; forwarding headers will be ignored.', error.message);
+    console.warn(`WARNING: invalid ${variable}; forwarding headers will be ignored.`, error.message);
     trustedProxyNetworks = new BlockList();
   }
   return trustedProxyNetworks;
@@ -72,7 +73,7 @@ function isTrustedProxy(peer, networks = getTrustedProxyNetworks()) {
   return Boolean(ip && networks?.check(ip, isIP(ip) === 4 ? 'ipv4' : 'ipv6'));
 }
 
-// Non-Railway compatibility order: valid CF-Connecting-IP, XFF, X-Real-IP, socket. Configured CIDRs gate all
+// Compatibility order while dedicated Railway ingress is disabled: valid CF-Connecting-IP, XFF, X-Real-IP, socket. Configured CIDRs gate all
 // headers on the socket peer and traverse XFF right-to-left to the first untrusted
 // hop; left-to-right selection permits spoofed prefixes. Without CIDRs, XFF uses
 // the first valid value for compatibility and is spoofable. Trusted ingress must
@@ -83,10 +84,11 @@ function getClientIpDetails(req) {
   const socketResult = { ip: socketIp, source: 'socket' };
   const networks = getTrustedProxyNetworks();
   if (usesStrictRailwayIngress()) {
-    if (!isTrustedProxy(socketIp, networks)) return socketResult;
+    const unresolved = { ip: null, source: 'unverified-ingress' };
+    if (!isTrustedProxy(socketIp, networks)) return unresolved;
     const value = headers['x-real-ip'];
     const realIp = typeof value === 'string' && !value.includes(',') ? ipCandidates(value)[0] : null;
-    return realIp ? { ip: realIp, source: 'x-real-ip' } : socketResult;
+    return realIp ? { ip: realIp, source: 'x-real-ip' } : unresolved;
   }
   const trusted = ip => isTrustedProxy(ip, networks);
   if (networks && !trusted(socketIp)) return socketResult;
@@ -175,7 +177,12 @@ const allowedOrigins = [
 
 // Apply CORS only to API routes. Server-rendered HTML routes (e.g. /admin)
 // should not be blocked by CORS checks and rely on session/CSRF instead.
-const limiterKey = req => (usesStrictRailwayIngress() ? getClientIp(req) : req.ip) || 'unknown';
+const limiterKey = req => {
+  const ip = usesStrictRailwayIngress()
+    ? getClientIp(req) || ipCandidates(req.socket?.remoteAddress)[0]
+    : req.ip;
+  return ip || 'unknown';
+};
 const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200, keyGenerator: limiterKey });
 const leadLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: limiterKey });
 
