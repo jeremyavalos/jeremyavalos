@@ -76,7 +76,36 @@
     return panel;
   }
   const trackingBlock = event => { const block=el('dl','tracking-block');[['SOURCE',sourceText(event)],['MEDIUM',event?.utm_medium||'—'],['CAMPAIGN',event?.utm_campaign||'—'],['CONTENT',event?.utm_content||'—'],['TERM',event?.utm_term||'—'],['REF',event?.ref||'—']].forEach(([label,value])=>{block.append(el('dt','',label));const dd=el('dd');dd.append(clipped(value));block.append(dd);});return block; };
-  const eventDetails = event => { const details=el('details','event-details');details.append(el('summary','','DETAILS'));const net=networkParts(event.asn_org);const networkType=explicitNetworkType(event.network_type||event.asn_type);const values=[...trafficFields(event),...identificationNotes(event),['DEVICE',deviceText(event)],['DEVICE TYPE',deviceTypeText(event)],['OS',osText(event)],['BROWSER',browserText(event)],['IP',event.ip||'—'],['LOCATION (APPROX. / IP-DERIVED)',[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown'],['ASN',net.asn||'—'],['NETWORK PROVIDER',net.provider||'—'],...(networkType?[['NETWORK TYPE',networkType]]:[]),['RAW NETWORK / ASN',net.raw||'—'],['RAW USER-AGENT',event.user_agent||'—'],['FULL URL / PATH',event.path||'/'],['RAW REFERRER',event.referrer||'—'],['UTM SOURCE',event.utm_source||'—'],['UTM MEDIUM',event.utm_medium||'—'],['UTM CAMPAIGN',event.utm_campaign||'—'],['UTM CONTENT',event.utm_content||'—'],['UTM TERM',event.utm_term||'—'],['REF',event.ref||'—']];const list=el('dl','event-detail-grid');values.forEach(([label,value])=>{list.append(el('dt','',label));const dd=el('dd');dd.append(clipped(value));list.append(dd);});details.append(list);return details; };
+  function eventDetails(event) {
+    const details = el('details', 'event-details');
+    const summary = el('summary', '', 'DETAILS');
+    const dialog = el('dialog', 'event-dialog');
+    dialog.setAttribute('aria-label', 'Event details');
+    const close = el('button', '', 'Close');
+    close.addEventListener('click', () => dialog.close());
+    summary.addEventListener('click', event => {
+      event.preventDefault();
+      details.open = true;
+      dialog.showModal();
+    });
+    dialog.addEventListener('close', () => {
+      details.open = false;
+      summary.focus();
+    });
+    const net = networkParts(event.asn_org);
+    const networkType = explicitNetworkType(event.network_type || event.asn_type);
+    const values = [...trafficFields(event),...identificationNotes(event),['DEVICE',deviceText(event)],['DEVICE TYPE',deviceTypeText(event)],['OS',osText(event)],['BROWSER',browserText(event)],['IP',event.ip||'—'],['LOCATION (APPROX. / IP-DERIVED)',[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown'],['ASN',net.asn||'—'],['NETWORK PROVIDER',net.provider||'—'],...(networkType?[['NETWORK TYPE',networkType]]:[]),['RAW NETWORK / ASN',net.raw||'—'],['RAW USER-AGENT',event.user_agent||'—'],['FULL URL / PATH',event.path||'/'],['RAW REFERRER',event.referrer||'—'],['UTM SOURCE',event.utm_source||'—'],['UTM MEDIUM',event.utm_medium||'—'],['UTM CAMPAIGN',event.utm_campaign||'—'],['UTM CONTENT',event.utm_content||'—'],['UTM TERM',event.utm_term||'—'],['REF',event.ref||'—']];
+    const fields = el('dl', 'event-detail-grid');
+    for (const [label, value] of values) {
+      const entry = el('dd');
+      entry.append(clipped(value));
+      fields.append(el('dt', '', label), entry);
+    }
+    dialog.append(close, fields);
+    details.append(summary, dialog);
+    return details;
+  }
+
   const normalizedPaths = rows => { const counts=new Map();rows.forEach(row=>{const path=pathname(row.path);counts.set(path,(counts.get(path)||0)+Number(row.count));});return [...counts].map(([path,count])=>({path,count})).sort((a,b)=>b.count-a.count||a.path.localeCompare(b.path)); };
   const state = (id, message, error = false) => { const target = document.getElementById(id); target.replaceChildren(el('div', error ? 'error' : 'empty', message)); };
 
@@ -89,15 +118,15 @@
     } catch (error) { state('overview-content', `Unable to load overview — ${error.message}`, true); }
   }
 
-  async function showVisitor(visitorId) {
+  async function showVisitor(visitorId, historyPage = 1) {
     const target = document.getElementById('visitor-detail'); target.hidden = false; target.replaceChildren(el('div', 'state', 'Loading visitor details…'));
     try {
-      const { visitor:v }=await api(`/api/admin/visitors/${encodeURIComponent(visitorId)}`);const box=el('div','detail visitor-profile');box.append(el('h3','detail-title',`VISITOR / ${shortVisitorId(v.visitor_id)}`),el('p','state','Anonymous first-party browser profile. This does not identify a real person.'));
+      const { visitor:v }=await api(`/api/admin/visitors/${encodeURIComponent(visitorId)}?history_page=${historyPage}`);const box=el('div','detail visitor-profile');box.append(el('h3','detail-title',`VISITOR / ${shortVisitorId(v.visitor_id)}`),el('p','state','Anonymous first-party browser profile. This does not identify a real person.'));
       const latest=v.latest_device||{};const latestNet=networkParts(latest.asn_org);const latestType=explicitNetworkType(latest.network_type||latest.asn_type);const connection=el('div','connection-summary');[['DEVICE',deviceText(latest)],['DEVICE TYPE',deviceTypeText(latest)],['OS',osText(latest)],['BROWSER',browserText(latest)],['IP',latest.ip||'—'],['ASN',latestNet.asn||'—'],['NETWORK PROVIDER',latestNet.provider||'—'],...(latestType?[['NETWORK TYPE',latestType]]:[]),['LOCATION (APPROX. / IP-DERIVED)',[latest.city,latest.region,latest.country].filter(Boolean).join(', ')||'Unknown']].forEach(([label,value])=>{const item=el('div');item.append(el('label','',label),clipped(value));connection.append(item);});box.append(recognitionSummary(v, latest), el('h3','detail-heading','DEVICE / CONNECTION AT LAST EVENT'), connection);
       for (const [label, reason] of identificationNotes(latest)) {
         box.append(el('p', 'state', `${label} · ${reason}`));
       }
-      const fingerprints = [...new Set(v.recent_visits.map(event => event.fingerprint).filter(Boolean))];
+      const fingerprints = v.fingerprints || [];
       const fingerprintDetails = el('div', 'state');
       fingerprintDetails.append(el('span', '', 'Device fingerprints: '));
       if (!fingerprints.length) fingerprintDetails.append(el('span', '', 'Unknown'));
@@ -108,8 +137,21 @@
       });
       box.append(fingerprintDetails, el('p', 'state', 'Fingerprints can change or be shared by different devices; they do not identify a person.'));
       const nav=el('nav','profile-nav');['OVERVIEW','TIMELINE','SESSIONS','PAGES','NETWORK','ACQUISITION'].forEach(name=>{const link=el('a','',name);link.href=`#visitor-${name.toLowerCase()}`;nav.append(link);});box.append(nav);
+      const history = v.history_pagination;
+      const historyPager = el('div', 'pagination');
+      if (history?.pages > 1) {
+        const go = direction => {
+          const button = el('button', '', direction < 0 ? 'Newer events' : 'Older events');
+          button.addEventListener('click', () => showVisitor(v.visitor_id, history.page + direction));
+          return button;
+        };
+        if (history.page > 1) historyPager.append(go(-1));
+        historyPager.append(el('span', 'state', `Timeline, sessions and activity · Page ${history.page} of ${history.pages}`));
+        if (history.page < history.pages) historyPager.append(go(1));
+        box.append(historyPager);
+      }
       const heading=(id,title)=>{const h=el('h3','detail-heading',title);h.id=id;return h;};const grid=el('div','detail-grid');[['First seen',new Date(v.first_seen).toLocaleString()],['Last seen',new Date(v.last_seen).toLocaleString()],['Total visits / events',v.total_visits],['Active days',v.active_days],['Sessions',v.session_count],['IPs observed',(v.observed_ips||[]).length],['First acquisition source',sourceText(v.acquisition)],['Most recent source',sourceText(v.recent_source)],['Primary device',v.primary_device||'Unknown'],['Primary browser',v.primary_browser||'Unknown']].forEach(([label,value])=>{const item=el('div');item.append(el('label','',label),clipped(String(value)));grid.append(item);});box.append(heading('visitor-overview','OVERVIEW'),grid);
-      const timeline=el('ul','timeline');let lastDay=null,lastIp=null,lastPlace=null;[...v.recent_visits].reverse().forEach((event,index)=>{const date=new Date(event.created_at);const day=date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});if(day!==lastDay){timeline.append(el('li','timeline-day',day.toUpperCase()));lastDay=day;}const place=[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown';if(lastIp&&event.ip&&lastIp!==event.ip){const changed=el('li','ip-change');changed.append(el('time','',date.toLocaleTimeString()),el('b','','IP changed'),el('span','state',`${lastPlace} → ${place} (approx.)`));timeline.append(changed);}const li=el('li');const action=event.event_type==='section_view'?`Viewed ${event.page_name}`:index===0?'First visit':event.event_type==='contact_opened'?'Opened Contact':`Viewed ${event.page_name}`;li.append(el('time','',date.toLocaleTimeString()),el('b','',action),el('span','state',`${sourceText(event)} · ${pathname(event.path)}`));timeline.append(li);if(event.ip){lastIp=event.ip;lastPlace=place;}});box.append(heading('visitor-timeline','TIMELINE'),timeline);
+      const timeline=el('ul','timeline');let lastDay=null,lastIp=null,lastPlace=null;[...v.recent_visits].reverse().forEach(event=>{const date=new Date(event.created_at);const day=date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});if(day!==lastDay){timeline.append(el('li','timeline-day',day.toUpperCase()));lastDay=day;}const place=[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown';if(lastIp&&event.ip&&lastIp!==event.ip){const changed=el('li','ip-change');changed.append(el('time','',date.toLocaleTimeString()),el('b','','IP changed'),el('span','state',`${lastPlace} → ${place} (approx.)`));timeline.append(changed);}const li=el('li');const action=event.event_type==='section_view'?`Viewed ${event.page_name}`:event.created_at===v.first_seen?'First visit':event.event_type==='contact_opened'?'Opened Contact':`Viewed ${event.page_name}`;li.append(el('time','',date.toLocaleTimeString()),el('b','',action),el('span','state',`${sourceText(event)} · ${pathname(event.path)}`));timeline.append(li);if(event.ip){lastIp=event.ip;lastPlace=place;}});box.append(heading('visitor-timeline','TIMELINE'),timeline);
       const sessions=el('div','session-list');[...(v.sessions||[])].reverse().forEach(session=>{const card=el('article','session-card');card.append(el('h4','',`SESSION ${String(session.number).padStart(2,'0')}`),el('p','state',`${new Date(session.first_seen).toLocaleString()}–${new Date(session.last_seen).toLocaleTimeString()} · ${session.duration_minutes} min · ${session.event_count} pages/sections · ${session.ip_count} IPs`));const flow=el('ol','session-flow');let priorIp=null,priorDevice=null;session.events.forEach(event=>{const currentDevice=`${deviceText(event)} / ${browserText(event)}`;if(priorIp&&event.ip&&priorIp!==event.ip)flow.append(el('li','ip-change',`IP CHANGED  ${priorIp} → ${event.ip}`));if(identificationChanged(identification(priorDevice),identification(event)))flow.append(el('li','device-change',`DEVICE / BROWSER CHANGED  ${deviceText(priorDevice)} / ${browserText(priorDevice)} → ${currentDevice}`));flow.append(el('li','',`${new Date(event.created_at).toLocaleTimeString()}  ${event.page_name} · ${currentDevice}${event.ip?' · '+event.ip:''}`));if(event.ip)priorIp=event.ip;priorDevice=event;});card.append(flow);sessions.append(card);});box.append(heading('visitor-sessions','SESSIONS'),sessions);
       const pages=el('div','profile-columns');const most=el('ul','aggregate-list');(v.page_summary?.pages||[]).forEach(item=>{const li=el('li');li.append(el('span','',item.name),el('b','',item.count));most.append(li);});const pageStats=el('div','detail-grid');[['First section',v.page_summary?.first_section||'—'],['Last section',v.page_summary?.last_section||'—'],['Most viewed',v.page_summary?.most_viewed||'—'],['Contact visits',v.page_summary?.contact_visits||0]].forEach(([label,value])=>{const item=el('div');item.append(el('label','',label),el('span','',value));pageStats.append(item);});pages.append(most,pageStats);box.append(heading('visitor-pages','PAGES / SECTIONS'),pages);
       const activity=el('table','history-table compact-history');const ah=el('tr');['TIMESTAMP','PAGE / SECTION','PATH','SOURCE','ATTRIBUTION','IP','LOCATION (APPROX.)','ASN','NETWORK PROVIDER','DEVICE','TYPE','OS','BROWSER',''].forEach(x=>ah.append(el('th','',x)));const ab=el('tbody');v.recent_visits.forEach(event=>{const row=el('tr');const location=[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown';const net=networkParts(event.asn_org);[new Date(event.created_at).toLocaleString(),event.page_name,pathname(event.path),sourceText(event),[event.utm_content,event.ref].filter(Boolean).join(' · ')||'—',event.ip||'—',location,net.asn||'—',net.provider||'—',deviceText(event),deviceTypeText(event),osText(event),browserText(event)].forEach(value=>{const cell=el('td');cell.append(clipped(value));row.append(cell);});const dc=el('td');dc.append(eventDetails(event));row.append(dc);ab.append(row);});activity.append(el('thead','').appendChild(ah).parentNode,ab);box.append(heading('visitor-page-activity','PAGE ACTIVITY'),activity);

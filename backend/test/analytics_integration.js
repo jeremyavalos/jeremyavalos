@@ -6,6 +6,8 @@ const { Resolver } = require('node:dns').promises;
 assert(process.env.TEST_DATABASE_URL, 'TEST_DATABASE_URL must point to a disposable local PostgreSQL instance');
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 process.env.NODE_ENV = 'test';
+delete process.env.RAILWAY_ENVIRONMENT_ID;
+delete process.env.RAILWAY_TRUST_X_REAL_IP;
 process.env.ADMIN_USERNAME = 'analytics-test';
 process.env.ADMIN_PASSWORD_HASH = 'test-password';
 delete process.env.IPINFO_TOKEN;
@@ -20,7 +22,7 @@ const db = require('../src/db');
   const visitors = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   const fingerprint = randomBytes(4).toString('hex');
   const track = (payload, headers = {}) => fetch(`${base}/api/analytics/track`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(payload)
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(payload), signal: AbortSignal.timeout(3000)
   });
   try {
     for (let index = 0; index < 12; index++) {
@@ -83,7 +85,7 @@ const db = require('../src/db');
     });
     assert.equal(spoof.status, 200);
     const read = async path => {
-      const response = await fetch(base + path, { headers });
+      const response = await fetch(base + path, { headers, signal: AbortSignal.timeout(3000) });
       assert.equal(response.status, 200, path);
       return response.json();
     };
@@ -142,9 +144,12 @@ const db = require('../src/db');
     // Seed a direct peer and stub DNS to test the verified path without external requests.
     const originalReverse = Resolver.prototype.reverse;
     const originalResolve4 = Resolver.prototype.resolve4;
+    let releaseDns;
+    const dnsGate = new Promise(resolve => { releaseDns = resolve; });
     try {
       Resolver.prototype.reverse = async ip => {
         assert.equal(ip, '66.249.66.1');
+        await dnsGate;
         return ['crawl-66-249-66-1.googlebot.com'];
       };
       Resolver.prototype.resolve4 = async hostname => {
@@ -156,15 +161,43 @@ const db = require('../src/db');
       const profileUrl = `/api/admin/visitors/${parserVisitor}`;
       const firstRead = (await read(profileUrl)).visitor;
       assert.match(firstRead.latest_device.traffic.why, /pending/);
+      assert.equal((await track({ visitor_id: parserVisitor, path: '/nonblocking', event_type: 'contact_opened' })).status, 200);
+      assert.match((await read(profileUrl)).visitor.recent_visits.find(event => event.path === '/verified-test').traffic.why, /pending/);
+      releaseDns();
       const verified = (await read(profileUrl)).visitor;
-      assert.equal(verified.latest_device.traffic.traffic, 'Known Bot');
-      assert.equal(verified.latest_device.traffic.confidence, 'High');
+      const verifiedBot = verified.recent_visits.find(event => event.path === '/verified-test');
+      assert.equal(verifiedBot.traffic.traffic, 'Known Bot');
+      assert.equal(verifiedBot.traffic.confidence, 'High');
       assert.equal((await read(`/api/admin/visitors/${reviewVisitor}`)).visitor.latest_device.traffic.traffic, 'Suspected Automation');
     } finally {
+      releaseDns();
       Resolver.prototype.reverse = originalReverse;
       Resolver.prototype.resolve4 = originalResolve4;
     }
     console.log('Browser ingestion cases and verified bot projection with isolated DNS fixtures passed');
+
+    const historyVisitor = randomUUID();
+    visitors.push(historyVisitor);
+    await db.query(`INSERT INTO analytics_events (visitor_id, path, event_type, created_at, user_agent)
+      SELECT $1, '/bulk/' || n, 'page_view', '2026-01-02 10:00:00+00'::timestamptz + n * interval '1 second',
+        CASE WHEN n = 1 THEN $2 ELSE NULL END
+      FROM generate_series(1, 250) n`, [historyVisitor, chromeOS]);
+    const profilePath = `/api/admin/visitors/${historyVisitor}`;
+    const newest = (await read(profilePath)).visitor;
+    const oldest = (await read(`${profilePath}?history_page=3`)).visitor;
+    assert.deepEqual(newest.history_pagination, { page: 1, page_size: 100, pages: 3, total: 250 });
+    assert.equal(newest.recent_visits[0].path, '/bulk/250');
+    assert.equal(oldest.recent_visits.at(-1).path, '/bulk/1');
+    assert.equal(newest.last_device_recognized.value, 'ChromeOS device');
+    for (const [page, visible] of [[newest, 100], [oldest, 50]]) {
+      assert.equal(page.total_visits, 250);
+      assert.equal(page.session_count, 1);
+      assert.equal(page.sessions[0].event_count, 250);
+      assert.equal(page.sessions[0].events.length, visible);
+      assert.equal(page.recent_visits.length, visible);
+    }
+    console.log('History pagination preserves full profile and session counts and older identification');
+
 
 
     process.env.TRUSTED_PROXY_CIDRS = '127.0.0.1/32,100.64.0.0/10';
@@ -189,9 +222,22 @@ const db = require('../src/db');
     assert.strictEqual(list.ips.find(row => row.ip === '152.233.1.1').proxy_legacy, true);
     assert.strictEqual(list.ips.find(row => row.ip === '152.233.1.2').proxy_legacy, false);
     assert.strictEqual(list.ips.find(row => row.ip === '152.233.1.3').proxy_legacy, false);
+    process.env.RAILWAY_TRUST_X_REAL_IP = '1';
+    const ingressHeaders = { 'x-real-ip': '192.0.2.77', 'x-forwarded-for': '192.0.2.70', 'cf-connecting-ip': '192.0.2.71' };
+    const railwayTrack = await track({ visitor_id: visitors[1], path: '/railway-ingress' }, ingressHeaders);
+    assert.equal(railwayTrack.status, 200);
+    const railwayEvent = await db.query("SELECT ip, ip_source FROM analytics_events WHERE visitor_id = $1 AND path = '/railway-ingress'", [visitors[1]]);
+    assert.deepEqual(railwayEvent.rows, [{ ip: '192.0.2.77', ip_source: 'x-real-ip' }]);
+    const sameClient = await track({ visitor_id: visitors[1], path: '/railway-ingress' }, { ...ingressHeaders, 'x-forwarded-for': '192.0.2.80' });
+    const otherClient = await track({ visitor_id: visitors[1], path: '/railway-ingress' }, { ...ingressHeaders, 'x-real-ip': '192.0.2.78' });
+    const remaining = response => Number(response.headers.get('x-ratelimit-remaining'));
+    assert.equal(remaining(sameClient), remaining(railwayTrack) - 1);
+    assert.equal(remaining(otherClient), remaining(railwayTrack));
+    delete process.env.RAILWAY_TRUST_X_REAL_IP;
     console.log('IP source integration passed: all sources, spoofed XFF, and proxy badges for all-legacy versus mixed histories');
     console.log('Analytics PostgreSQL integration passed: IP priority, query removal, legacy clients, fingerprint storage, authorization, profile and pagination');
   } finally {
+    delete process.env.RAILWAY_TRUST_X_REAL_IP;
     delete process.env.TRUSTED_PROXY_CIDRS;
     await db.query('DELETE FROM analytics_events WHERE visitor_id = ANY($1::uuid[])', [visitors]);
     await new Promise(resolve => server.close(resolve));

@@ -21,7 +21,7 @@ Game routes and dashboard components are retired. Existing game schemas and hist
 - `CORS_ORIGIN` — allowed frontend origin.
 - `BACKEND_PUBLIC_URL` — optional public URL used by CORS.
 - `IPINFO_TOKEN` — optional IPinfo token for approximate, cached geolocation.
-- `TRUSTED_PROXY_CIDRS` — optional comma-separated trusted proxy networks. Forwarded headers are only trusted from configured proxy peers; XFF is traversed right-to-left to the first untrusted hop.
+- `TRUSTED_PROXY_CIDRS` — comma-separated trusted ingress networks. Required for forwarded IP and HTTPS session detection on Railway. Outside Railway, leaving it unset enables the older compatibility behavior.
 - `DEBUG_IP=1` — temporarily log request IP selection details during diagnosis.
 
 The analytics API records the selected `ip_source`, which identifies the header or socket used, not a person's identity. IP-derived location is approximate.
@@ -35,7 +35,7 @@ npm run migrate
 npm run dev
 ```
 
-`npm start` applies pending migrations before starting the server. Existing migration files, game tables, visitor IDs, and historical records are retained.
+`npm start` applies pending migrations before starting the server. This release adds no migrations. The pre-existing 90-day analytics retention runs on startup and daily.
 
 ## Endpoints
 
@@ -51,7 +51,7 @@ npm run dev
 - `GET /api/admin/ips` and `/api/admin/ips/:ip`
 - `GET /api/admin/tracking` and `/api/admin/tracking/:ref`
 
-Admin analytics endpoints and dashboard assets require an authenticated admin session.
+Admin analytics endpoints and dashboard assets require an authenticated admin session. The visitor profile accepts `history_page` to page the timeline and event lists, while totals, session metrics and last-recognized values cover the retained visitor history.
 
 ## Verification
 
@@ -70,3 +70,11 @@ npm run test:integration
 ## Historical proxy classification
 
 `node scripts/mark_proxy_ips.js --dry-run` previews classification, and `node scripts/mark_proxy_ips.js` applies it to eligible legacy analytics events. It only marks events with a non-null IP and a null source; existing attribution is not overwritten. Classification is a heuristic, not recovery of original visitor IPs or proof that an address belongs to a VPN or proxy.
+
+## Railway ingress
+
+Railway mode is selected by `RAILWAY_ENVIRONMENT_ID`. Set `RAILWAY_TRUST_X_REAL_IP=1` to exercise the same policy in an isolated environment. Before deployment, configure `TRUSTED_PROXY_CIDRS` for the immediate ingress peers observed for this service and confirm that ingress replaces `X-Real-IP`. Use the ingress peers seen by the app, which can differ from Railway's public edge addresses.
+
+On Railway, forwarded client IP detection and rate limiting use a single valid `X-Real-IP` from an allowlisted socket peer. Without a match, the socket address is used. Secure admin cookies also require Express to trust the HTTPS-terminating peer. A missing or inaccurate allowlist can group clients under the same address and prevent the admin session from being set. The crawler verifier requires a direct public socket IP even when a forwarded address is accepted for reporting.
+
+Use the [Railway public networking header reference](https://docs.railway.com/networking/public-networking/specs-and-limits) when validating the active ingress configuration.

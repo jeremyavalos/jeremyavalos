@@ -23,3 +23,32 @@
     grid-template-columns: minmax(110px, 42%) minmax(0, 1fr);
   }
 }
+.history-table {
+  display: block;
+  overflow-x: auto;
+}
+.session-card, .timeline li > *, .connection-summary > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.event-dialog {
+  width: min(620px, calc(100% - 24px));
+  max-height: 85dvh;
+  padding: 14px;
+  border: 1px solid var(--gold);
+  color: var(--text);
+  background: var(--panel);
+  white-space: normal;
+}
+.event-dialog::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+.event-dialog .event-detail-grid {
+  position: static;
+  width: auto;
+  max-height: none;
+  box-shadow: none;
+  border: none;
+  padding-inline: 0;
+  grid-template-columns: minmax(90px, 25%) minmax(0, 1fr);
+}

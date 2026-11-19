@@ -4,9 +4,9 @@ const { parseUserAgent, UNKNOWN, reducedChrome, crawlerTokens } = require('./use
 
 const recognized = value => typeof value === 'string' && value.trim() !== '' && value.trim().toLowerCase() !== 'unknown';
 
-function identifyStoredEvent(event) {
+function identifyStoredEvent(event, parse = parseUserAgent) {
   const ua = event.user_agent?.trim() || '';
-  const parsed = parseUserAgent(ua);
+  const parsed = parse(ua);
   if (crawlerTokens.some(crawler => crawler.token.test(ua))) {
     const reason = 'The User-Agent declares a crawler. Compatibility tokens do not identify a visitor device or browser.';
     return { ...parsed, reasons: { device: reason, browser: reason } };

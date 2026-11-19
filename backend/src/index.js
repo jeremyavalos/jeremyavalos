@@ -31,8 +31,10 @@ function describeEvent(event) {
 const geolocation = createGeolocationService({ db, token: process.env.IPINFO_TOKEN });
 
 const app = express();
-// Railway is one hop; review this if Cloudflare or another proxy is added. getClientIp prioritizes cf-connecting-ip.
-app.set('trust proxy', 1);
+function usesRailwayIngress() {
+  return Boolean(process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_TRUST_X_REAL_IP === '1');
+}
+app.set('trust proxy', (peer, index) => index === 0 && (!usesRailwayIngress() || isTrustedProxy(peer)));
 let proxyConfiguration;
 let trustedProxyNetworks;
 
@@ -47,7 +49,7 @@ function getTrustedProxyNetworks() {
       const parts = entry.trim().split('/');
       const version = isIP(parts[0]);
       const prefix = Number(parts[1]);
-      if (parts.length !== 2 || !version || !/^\d+$/.test(parts[1]) || prefix > (version === 4 ? 32 : 128)) {
+      if (parts.length !== 2 || !version || !/^\d+$/.test(parts[1]) || prefix === 0 || prefix > (version === 4 ? 32 : 128)) {
         throw new Error('Expected comma-separated IPv4/IPv6 CIDRs');
       }
       networks.addSubnet(parts[0], prefix, version === 4 ? 'ipv4' : 'ipv6');
@@ -65,7 +67,12 @@ function ipCandidates(value) {
     .map(item => item.trim().replace(/^::ffff:/i, '').trim()).filter(ip => isIP(ip));
 }
 
-// Order: valid CF-Connecting-IP, XFF, X-Real-IP, socket. Configured CIDRs gate all
+function isTrustedProxy(peer, networks = getTrustedProxyNetworks()) {
+  const ip = ipCandidates(peer)[0];
+  return Boolean(ip && networks?.check(ip, isIP(ip) === 4 ? 'ipv4' : 'ipv6'));
+}
+
+// Non-Railway compatibility order: valid CF-Connecting-IP, XFF, X-Real-IP, socket. Configured CIDRs gate all
 // headers on the socket peer and traverse XFF right-to-left to the first untrusted
 // hop; left-to-right selection permits spoofed prefixes. Without CIDRs, XFF uses
 // the first valid value for compatibility and is spoofable. Trusted ingress must
@@ -75,7 +82,13 @@ function getClientIpDetails(req) {
   const socketIp = ipCandidates(req.socket?.remoteAddress)[0] || req.socket?.remoteAddress || null;
   const socketResult = { ip: socketIp, source: 'socket' };
   const networks = getTrustedProxyNetworks();
-  const trusted = ip => Boolean(isIP(ip || '') && networks?.check(ip, isIP(ip) === 4 ? 'ipv4' : 'ipv6'));
+  if (usesRailwayIngress()) {
+    if (!isTrustedProxy(socketIp, networks)) return socketResult;
+    const value = headers['x-real-ip'];
+    const realIp = typeof value === 'string' && !value.includes(',') ? ipCandidates(value)[0] : null;
+    return realIp ? { ip: realIp, source: 'x-real-ip' } : socketResult;
+  }
+  const trusted = ip => isTrustedProxy(ip, networks);
   if (networks && !trusted(socketIp)) return socketResult;
   const cloudflareIp = ipCandidates(headers['cf-connecting-ip'])[0];
   if (cloudflareIp) return { ip: cloudflareIp, source: 'cf-connecting-ip' };
@@ -162,8 +175,9 @@ const allowedOrigins = [
 
 // Apply CORS only to API routes. Server-rendered HTML routes (e.g. /admin)
 // should not be blocked by CORS checks and rely on session/CSRF instead.
-const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200 });
-const leadLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5 });
+const limiterKey = req => (usesRailwayIngress() ? getClientIp(req) : req.ip) || 'unknown';
+const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200, keyGenerator: limiterKey });
+const leadLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: limiterKey });
 
 const apiCors = cors({
   origin: (origin, cb) => {
@@ -253,14 +267,24 @@ function eventSection(event) {
   return path.replace(/^\//, '').split('/')[0].toUpperCase() || 'HOME';
 }
 
-function buildSessions(events) {
+function buildSessions(events, visibleEvents) {
   const sessions = [];
-  for (const event of [...events].sort((a, b) => new Date(a.created_at) - new Date(b.created_at))) {
-    const last = sessions.at(-1);
-    if (!last || new Date(event.created_at) - new Date(last.last_seen) > 30 * 60 * 1000) sessions.push({ first_seen:event.created_at, last_seen:event.created_at, events:[event] });
-    else { last.events.push(event); last.last_seen=event.created_at; }
+  let current;
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    if (!current || event.created_at - current.last_seen > 30 * 60 * 1000) {
+      current = {
+        number: sessions.length + 1, first_seen: event.created_at, last_seen: event.created_at,
+        event_count: 0, ips: new Set(), events: []
+      };
+      sessions.push(current);
+    }
+    current.last_seen = event.created_at;
+    current.event_count++;
+    if (event.ip) current.ips.add(event.ip);
+    if (visibleEvents.has(event)) current.events.push(event);
   }
-  return sessions.map((session, index) => ({ number:index + 1, first_seen:session.first_seen, last_seen:session.last_seen, duration_minutes:Math.max(0, Math.round((new Date(session.last_seen)-new Date(session.first_seen))/60000)), event_count:session.events.length, ip_count:new Set(session.events.map(e=>e.ip).filter(Boolean)).size, events:session.events }));
+  return sessions;
 }
 
 function mostCommon(events, field) {
@@ -421,22 +445,25 @@ app.get('/api/admin/visitors', async (req, res) => {
     const count = await db.query('SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE visitor_id IS NOT NULL');
     const q = await db.query(`
       WITH visitor_page AS (
-      SELECT ae.visitor_id,
-        COUNT(DISTINCT ae.ip) FILTER (WHERE ae.ip IS NOT NULL) AS ip_count,
-        (array_agg(ae.ip ORDER BY ae.created_at DESC) FILTER (WHERE ae.ip IS NOT NULL))[1] AS most_recent_ip,
-        (array_agg(ae.country ORDER BY ae.created_at DESC) FILTER (WHERE ae.country IS NOT NULL))[1] AS country,
-        (array_agg(ae.region ORDER BY ae.created_at DESC) FILTER (WHERE ae.region IS NOT NULL))[1] AS region,
-        (array_agg(ae.city ORDER BY ae.created_at DESC) FILTER (WHERE ae.city IS NOT NULL))[1] AS city,
-        (array_agg(ae.asn_org ORDER BY ae.created_at DESC) FILTER (WHERE ae.asn_org IS NOT NULL))[1] AS asn_org,
-        (array_agg(ae.device_category ORDER BY ae.created_at DESC) FILTER (WHERE ae.device_category IS NOT NULL))[1] AS device_category,
-        (array_agg(ae.browser_family ORDER BY ae.created_at DESC) FILTER (WHERE ae.browser_family IS NOT NULL))[1] AS browser_family,
-        (array_agg(ae.device_name ORDER BY ae.created_at DESC) FILTER (WHERE ae.device_name IS NOT NULL))[1] AS device_name,
-        (array_agg(ae.operating_system ORDER BY ae.created_at DESC) FILTER (WHERE ae.operating_system IS NOT NULL))[1] AS operating_system,
-        (array_agg(ae.browser ORDER BY ae.created_at DESC) FILTER (WHERE ae.browser IS NOT NULL))[1] AS browser,
-        COUNT(*) AS visits, MIN(ae.created_at) AS first_seen, MAX(ae.created_at) AS last_seen
-      FROM analytics_events ae WHERE ae.visitor_id IS NOT NULL
-      GROUP BY ae.visitor_id ORDER BY last_seen DESC, ae.visitor_id LIMIT $1 OFFSET $2)
-      SELECT visitor_page.*, row_to_json(latest) AS latest_event FROM visitor_page
+        SELECT visitor_id, COUNT(*) AS visits, MIN(created_at) AS first_seen, MAX(created_at) AS last_seen
+        FROM analytics_events WHERE visitor_id IS NOT NULL
+        GROUP BY visitor_id ORDER BY last_seen DESC, visitor_id LIMIT $1 OFFSET $2
+      )
+      SELECT visitor_page.*, network.*, row_to_json(latest) AS latest_event FROM visitor_page
+      CROSS JOIN LATERAL (
+        SELECT COUNT(DISTINCT ae.ip) AS ip_count,
+          (array_agg(ae.ip ORDER BY ae.created_at DESC) FILTER (WHERE ae.ip IS NOT NULL))[1] AS most_recent_ip,
+          (array_agg(ae.country ORDER BY ae.created_at DESC) FILTER (WHERE ae.country IS NOT NULL))[1] AS country,
+          (array_agg(ae.region ORDER BY ae.created_at DESC) FILTER (WHERE ae.region IS NOT NULL))[1] AS region,
+          (array_agg(ae.city ORDER BY ae.created_at DESC) FILTER (WHERE ae.city IS NOT NULL))[1] AS city,
+          (array_agg(ae.asn_org ORDER BY ae.created_at DESC) FILTER (WHERE ae.asn_org IS NOT NULL))[1] AS asn_org,
+          (array_agg(ae.device_category ORDER BY ae.created_at DESC) FILTER (WHERE ae.device_category IS NOT NULL))[1] AS device_category,
+          (array_agg(ae.browser_family ORDER BY ae.created_at DESC) FILTER (WHERE ae.browser_family IS NOT NULL))[1] AS browser_family,
+          (array_agg(ae.device_name ORDER BY ae.created_at DESC) FILTER (WHERE ae.device_name IS NOT NULL))[1] AS device_name,
+          (array_agg(ae.operating_system ORDER BY ae.created_at DESC) FILTER (WHERE ae.operating_system IS NOT NULL))[1] AS operating_system,
+          (array_agg(ae.browser ORDER BY ae.created_at DESC) FILTER (WHERE ae.browser IS NOT NULL))[1] AS browser
+        FROM analytics_events ae WHERE ae.visitor_id = visitor_page.visitor_id
+      ) network
       CROSS JOIN LATERAL (
         SELECT user_agent, device_name, device_type, device_category, operating_system, operating_system_version,
           browser, browser_family, browser_version, ip, ip_source, event_type, created_at
@@ -487,16 +514,44 @@ app.get('/api/admin/visitors/:visitorId', async (req, res) => {
       FROM analytics_events WHERE visitor_id = $1 AND ip IS NOT NULL GROUP BY ip ORDER BY last_seen DESC`, [visitorId]);
     const s = summary.rows[0];
     const firstTouch = acquisition.rows[0];
-    const events = q.rows.map(event => ({ ...describeEvent(event), page_name:eventSection(event), referrer_label:readableReferrer(event.referrer) }));
-    const sessions = buildSessions(events);
+    const parsedAgents = new Map();
+    const parseRecordedAgent = ua => {
+      if (parsedAgents.has(ua)) return parsedAgents.get(ua);
+      const parsed = parseUserAgent(ua);
+      if (parsedAgents.size < 256) parsedAgents.set(ua, parsed);
+      return parsed;
+    };
+    const events = q.rows.map(event => ({
+      ...event, identification: identifyStoredEvent(event, parseRecordedAgent), page_name: eventSection(event)
+    }));
+    const pageSize = 100;
+    const pageCount = Math.ceil(events.length / pageSize);
+    const page = Math.min(pageCount, Math.max(1, Number.parseInt(req.query.history_page, 10) || 1));
+    const offset = (page - 1) * pageSize;
+    const pageEvents = new Set(events.slice(offset, offset + pageSize));
+    const sessions = buildSessions(events, pageEvents);
+    const forDisplay = event => ({
+      ...event, traffic: classifyTraffic(event), referrer_label: readableReferrer(event.referrer)
+    });
+    const displayEvents = new Map([...pageEvents].map(event => [event, forDisplay(event)]));
+    const displayedSessions = sessions.filter(session => session.events.length).map(({ ips, ...session }) => ({
+      ...session,
+      duration_minutes: Math.max(0, Math.round((session.last_seen - session.first_seen) / 60000)),
+      ip_count: ips.size,
+      events: session.events.map(event => displayEvents.get(event))
+    }));
     const sectionCounts = new Map(); events.forEach(event=>sectionCounts.set(event.page_name,(sectionCounts.get(event.page_name)||0)+1));
     const pages = [...sectionCounts].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
     const recentSource = events.find(event=>event.utm_source||event.referrer);
     const activeDays = new Set(events.map(event=>new Date(event.created_at).toISOString().slice(0,10))).size;
     const latest = events[0];
-    res.json({ visitor: { visitor_id: visitorId, country: s.country, region: s.region, city: s.city, timezone: s.timezone, asn_org: s.asn_org, browser_family: s.browser_family, device_category: s.device_category, user_agent: s.user_agent, latest_device: latest,
+    res.json({ visitor: { visitor_id: visitorId, country: s.country, region: s.region, city: s.city, timezone: s.timezone, asn_org: s.asn_org, browser_family: s.browser_family, device_category: s.device_category, user_agent: s.user_agent, latest_device: displayEvents.get(latest) || forDisplay(latest),
       last_device_recognized: lastRecognized(events, 'device_name'),
-      last_browser_recognized: lastRecognized(events, 'browser'), first_seen: s.first_seen, last_seen: s.last_seen, total_visits: Number(s.total_visits), active_days:activeDays, session_count:sessions.length, primary_device:mostCommon(events,'device_name'), primary_browser:mostCommon(events,'browser'), recent_source:recentSource ? { source:recentSource.utm_source, referrer_label:readableReferrer(recentSource.referrer) } : null, acquisition: firstTouch ? { ...firstTouch, source: firstTouch.utm_source, medium: firstTouch.utm_medium, campaign: firstTouch.utm_campaign, referrer_label: readableReferrer(firstTouch.referrer) } : null, page_summary:{ pages, first_section:events.at(-1)?.page_name||null, last_section:events[0]?.page_name||null, most_viewed:pages[0]?.name||null, contact_visits:sectionCounts.get('CONTACT')||0 }, sessions, observed_ips: observed.rows.map(ip => ({ ...ip, visits: Number(ip.visits) })), recent_visits:events } });
+      last_browser_recognized: lastRecognized(events, 'browser'), first_seen: s.first_seen, last_seen: s.last_seen, total_visits: Number(s.total_visits), active_days:activeDays, session_count:sessions.length, primary_device:mostCommon(events,'device_name'), primary_browser:mostCommon(events,'browser'), recent_source:recentSource ? { source:recentSource.utm_source, referrer_label:readableReferrer(recentSource.referrer) } : null, acquisition: firstTouch ? { ...firstTouch, source: firstTouch.utm_source, medium: firstTouch.utm_medium, campaign: firstTouch.utm_campaign, referrer_label: readableReferrer(firstTouch.referrer) } : null, page_summary:{ pages, first_section:events.at(-1)?.page_name||null, last_section:events[0]?.page_name||null, most_viewed:pages[0]?.name||null, contact_visits:sectionCounts.get('CONTACT')||0 }, sessions: displayedSessions,
+      observed_ips: observed.rows.map(ip => ({ ...ip, visits: Number(ip.visits) })),
+      fingerprints: [...new Set(events.map(event => event.fingerprint).filter(Boolean))],
+      recent_visits: [...displayEvents.values()],
+      history_pagination: { page, page_size: pageSize, pages: pageCount, total: events.length } } });
   } catch (e) {
     console.error('admin visitor detail error', e);
     res.status(500).json({ error: 'server error' });
@@ -683,7 +738,7 @@ app.get('/api/admin/overview', async (req, res) => {
 });
 
 // Admin login/logout using username + bcrypt password hash
-const loginLimiter = rateLimit({ windowMs: 60 * 1000, max: 6 });
+const loginLimiter = rateLimit({ windowMs: 60 * 1000, max: 6, keyGenerator: limiterKey });
 app.post('/admin/login', loginLimiter, express.urlencoded({ extended: true }), async (req, res) => {
   try {
     const { username, password } = req.body || {};
