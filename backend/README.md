@@ -126,7 +126,7 @@ services and `ANALYTICS_REQUIRE_GATEWAY=1` on Railway.
    ```
 
 4. Link the Railway CLI to staging from an empty directory, then transfer the
-   private directory. Upload the readiness marker last. Use a fresh destination
+   private directory using a registered Railway SSH key. Upload the readiness marker last. Use a fresh destination
    on the volume when updating an edition, then switch the environment variable.
 
    ```sh
@@ -136,8 +136,10 @@ services and `ANALYTICS_REQUIRE_GATEWAY=1` on Railway.
      --environment 2ca73207-4eab-499e-a01a-530e33310ae2 \
      --service 1eacfe79-85b3-40e4-a1ce-50f70ae7fe93
    mv "$private_dir/herencia/ready" "$private_dir/ready"
-   railway volume files upload "$private_dir/herencia" /herencia --concurrency 8
-   railway volume files upload "$private_dir/ready" /herencia/ready
+   railway ssh keys list
+   # Replace VOLUME_ID with the publication volume shown by railway volume list.
+   railway volume files --volume VOLUME_ID upload "$private_dir/herencia" /herencia --concurrency 8
+   railway volume files --volume VOLUME_ID upload "$private_dir/ready" /herencia/ready
    ```
 
 The publication API exposes chapter metadata, one raster page per request and
