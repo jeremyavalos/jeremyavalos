@@ -243,16 +243,13 @@ async function listen(server) {
         assert((await context.cookies()).some(cookie => cookie.name === '__Host-analytics-visitor' && cookie.secure && cookie.httpOnly));
         if (process.env.PUBLICATION_DIRECTORY) {
           const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-          await mobile.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort());
+          await mobile.route('https://**/*', route => route.abort());
           await mobile.addCookies([{ name: 'reader-test', value: '1', url: origin }]);
           const reader = await mobile.newPage();
           await reader.goto(origin);
           await reader.bringToFront();
           await reader.locator('#publications').scrollIntoViewIfNeeded();
-          const clickResponse = reader.waitForResponse(response => response.status() === 200 &&
-            response.request().postDataJSON()?.event_type === 'click');
           await reader.getByRole('link', { name: 'Leer gratis' }).click();
-          await clickResponse;
           await reader.waitForURL('**/publications/herencia');
           await reader.locator('#book-page').waitFor({ state: 'visible' });
           const cookie = (await mobile.cookies()).find(value => value.name === 'visitor_id');
@@ -278,7 +275,13 @@ async function listen(server) {
           await reader.getByRole('img', { name: /página 95 de 875/ }).waitFor();
           assert.equal(await reader.locator('#theme').inputValue(), 'sepia');
           assert(await reader.evaluate(() => document.documentElement.scrollWidth === innerWidth));
-          const history = await db.query('SELECT event_type, interaction FROM analytics_events WHERE visitor_id=$1', [cookie.value]);
+          let history;
+          for (let attempt = 0; attempt < 20; attempt++) {
+            history = await db.query('SELECT event_type, interaction FROM analytics_events WHERE visitor_id=$1', [cookie.value]);
+            if (history.rows.some(row => row.event_type === 'click') &&
+                history.rows.some(row => row.event_type === 'book_page' && row.interaction.page === 95)) break;
+            await delay(100);
+          }
           assert(history.rows.some(row => row.event_type === 'click' && row.interaction.kind === 'publication'));
           assert(history.rows.some(row => row.event_type === 'book_page' && row.interaction.page === 95));
           console.log('Mobile Chromium verified reader, search, index, zoom, fullscreen, themes, saved page and shared visitor history');
