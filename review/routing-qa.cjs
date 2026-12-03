@@ -22,7 +22,7 @@ const { execFileSync } = require('child_process');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  }
  await page.goto('http://127.0.0.1:4180/');
- assert.deepEqual(await page.locator('#work h3').allTextContents().then(a=>a.map(t=>t.trim())),['Yachts Life Master','Tu Agente Seguro','Metanoia','Covenant','Ocean Majesty Cancún']);
- console.log('PASS: 5 removed/missing URLs return HTTP 404; responsive noindex 404; prioritized project order');
+ assert.deepEqual(await page.locator('#work h3').allTextContents().then(a=>a.map(t=>t.trim())),['Metanoia','Covenant','Ocean Majesty Cancún']);
+ console.log('PASS: Removed or missing URLs return HTTP 404; responsive noindex 404; prioritized project order');
  await browser.close();
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -98,6 +98,11 @@ const assert = require("assert/strict");
     true,
   );
   await page.keyboard.press("Enter");
+  await page.locator('.hero a[href="#challenge"]').click();
+  await page.locator('#start-challenge').click();
+  assert(await page.locator('#challenge-form').isVisible());
+  await page.locator('#start-challenge').click();
+  assert.equal(await page.locator('#challenge-form').isVisible(), false);
   await page.locator(".nav-toggle").click();
   assert.equal(
     await page.locator(".nav-toggle").getAttribute("aria-expanded"),
@@ -182,7 +187,7 @@ const assert = require("assert/strict");
   for (const card of await page.locator(".v2-card").all())
     assert((await card.locator(".v2-tags span").count()) <= 4);
   await page.locator("#work .v2-explore").first().click();
-  await page.waitForURL("**/project-yachts-life-master.html");
+  await page.waitForURL("**/project-metanoia.html");
   await page.locator(".v2-technical summary").focus();
   await page.keyboard.press("Enter");
   assert((await page.locator(".v2-technical").getAttribute("open")) !== null);
@@ -202,7 +207,7 @@ const assert = require("assert/strict");
     await np
       .locator("h1")
       .innerText()
-      .then((t) => t.includes("Yachts Life Master")),
+      .then((t) => t.includes("Metanoia")),
   );
   await nojs.close();
   assert.deepEqual(errors, []);
