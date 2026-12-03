@@ -106,6 +106,14 @@ const assert = require("assert/strict");
   await actions.last().click();
   assert.equal(new URL(page.url()).hash, "#publications");
   assert(await page.locator("#books-title").isVisible());
+  const booksEyebrow = page.locator("#publications .v2-section-heading .eyebrow");
+  assert.equal(await booksEyebrow.innerText(), "03 / MY BOOKS");
+  assert.equal(await page.locator("#work + #publications").count(), 1);
+  const eyebrowStyle = locator => locator.evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.letterSpacing, style.color];
+  });
+  assert.deepEqual(await eyebrowStyle(booksEyebrow), await eyebrowStyle(page.locator("#work .v2-section-heading .eyebrow")));
   assert.deepEqual(await page.locator("#site-nav a").allTextContents(), [
     "01 LABS", "02 WORK", "03 MY BOOKS", "04 STACK", "05 CERTIFICATIONS", "06 CONTACT",
   ]);
@@ -158,6 +166,7 @@ const assert = require("assert/strict");
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
   await page.locator('[data-language-option="es"]').click();
   assert.equal(await page.locator("html").getAttribute("lang"), "es");
+  assert.equal(await booksEyebrow.innerText(), "03 / MY BOOKS");
   assert.equal(
     (await page.locator("#work-title").innerText()).replace(/\s+/g, " "),
     "Creado para el mundo real.",
