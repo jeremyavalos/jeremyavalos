@@ -284,24 +284,7 @@ target.replaceChildren(box);target.scrollIntoView({block:'start'});
     void loadEngagement();
   });
 
-  async function loadChallenges() {
-    const list = document.getElementById('challenge-list');
-    if (!list) return;
-    try {
-      const { challenges } = await api('/api/admin/challenges');
-      list.replaceChildren();
-      for (const challenge of challenges) {
-        const row = el('li');
-        const link = el('a', 'button', challenge.gamertag);
-        link.href = '/admin/open/' + encodeURIComponent(challenge.id);
-        row.append(link, el('span', 'state', `${challenge.player_wins}–${challenge.jeremy_wins} · ${challenge.admin_turn ? 'Your turn' : challenge.status}`));
-        list.append(row);
-      }
-      if (!challenges.length) list.append(el('li', 'state', 'No challenges yet.'));
-    } catch (error) { list.replaceChildren(el('li', 'state', error.message)); }
-  }
-
-  async function refresh() { document.getElementById('refresh').disabled = true; await Promise.allSettled([loadOverview(),loadVisitors(visitorPage),loadIps(ipPage),loadTracking(trackingPage),loadEngagement(),loadChallenges()]); document.getElementById('refresh').disabled = false; }
+  async function refresh() { document.getElementById('refresh').disabled = true; await Promise.allSettled([loadOverview(),loadVisitors(visitorPage),loadIps(ipPage),loadTracking(trackingPage),loadEngagement()]); document.getElementById('refresh').disabled = false; }
   document.getElementById('refresh').addEventListener('click',refresh);
   document.getElementById('logout').addEventListener('click',async()=>{ try { await api('/admin/logout',{method:'POST',headers:{'x-csrf-token':csrf}}); location.reload(); } catch (error) { alert(`Unable to log out — ${error.message}`); } });
   refresh(); setInterval(loadOverview, 30000);

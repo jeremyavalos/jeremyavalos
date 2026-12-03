@@ -7,7 +7,6 @@
       name="description"
       content="Full-stack developer building commercial websites, mobile products, APIs and automation. Explore real work by Jeremy Avalos."
     />
-    <meta name="referrer" content="no-referrer" />
     <title>Jeremy Avalos — Full-stack developer & product builder</title>
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -19,7 +18,6 @@
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="portfolio-v2.css" />
     <link rel="stylesheet" href="publications.css" />
-    <link rel="stylesheet" href="challenge.css" />
     <meta property="og:type" content="website" />
     <meta
       property="og:title"
@@ -55,11 +53,10 @@
       <nav id="site-nav" class="nav-links" aria-label="Primary navigation">
         <a href="#labs">01 LABS</a>
         <a href="#work">02 WORK</a>
-        <a href="#capabilities">03 STACK</a>
-        <a href="#certifications">04 CERTIFICATIONS</a>
-        <a href="#contact">05 CONTACT</a>
-        <a href="#publications">PUBLICATIONS</a>
-        <a href="#challenge">CHALLENGE ME</a>
+        <a href="#publications">03 MY BOOKS</a>
+        <a href="#capabilities">04 STACK</a>
+        <a href="#certifications">05 CERTIFICATIONS</a>
+        <a href="#contact">06 CONTACT</a>
       </nav>
     </header>
 
@@ -96,18 +93,19 @@
             </div>
           </div>
 
-          <div class="primary-actions" aria-label="Primary contact links">
+          <div class="primary-actions" aria-label="Primary actions">
             <a
               class="btn primary liquid-cta"
               href="#contact"
               data-cybernetic-liquid
+              data-track="Start a Project"
             >
               <span class="liquid-cta-label"
-                >LET’S BUILD SOMETHING <span aria-hidden="true">↗</span></span
+                >START A PROJECT <span aria-hidden="true">↗</span></span
               >
             </a>
             <a class="btn" href="#work" data-track="View Work">VIEW WORK</a>
-            <a class="btn" href="#challenge" data-track="Challenge Me">CHALLENGE ME</a>
+            <a class="btn" href="#publications" data-track="My Books">MY BOOKS</a>
           </div>
 
           <div class="social-links" aria-label="Social media links">
@@ -387,9 +385,35 @@
           </article>
         </div>
       </section>
+      <section id="publications" class="v2-work" aria-labelledby="books-title">
+        <div class="section-header">
+          <p class="eyebrow mono">03 / PUBLICATIONS</p>
+          <h2 id="books-title">My books.</h2>
+        </div>
+        <article class="publication-section" lang="es" aria-labelledby="publication-title">
+          <div class="publication-cover" aria-hidden="true">
+            <span>JEREMY AVALOS ESQUIVEL</span>
+            <strong>Herencia e<br />interpretación</strong>
+            <span>Historia, textos y transformación de las creencias</span>
+            <span>2026</span>
+          </div>
+          <div class="publication-copy">
+            <h3 id="publication-title">Herencia e interpretación</h3>
+            <p class="publication-subtitle">Historia, textos y transformación de las creencias</p>
+            <p class="mono">Jeremy Avalos Esquivel · 2026 · Español · 875 páginas</p>
+            <p>¿Cómo llegaron comunidades que comparten las Escrituras a formular creencias tan distintas?
+              Jeremy Avalos Esquivel examina la transmisión y la interpretación de los textos bíblicos,
+              los orígenes del cristianismo en el judaísmo antiguo y los debates sobre el Mesías, la Torá,
+              la salvación y el destino humano. A partir de fuentes antiguas e investigaciones académicas,
+              compara cómo distintas tradiciones llegaron a sus conclusiones.</p>
+            <a class="btn primary" href="/publications/herencia">Leer gratis</a>
+          </div>
+        </article>
+      </section>
+
       <section id="capabilities" class="capabilities">
         <div class="section-header reveal">
-          <p class="eyebrow mono">03 / CAPABILITIES</p>
+          <p class="eyebrow mono">04 / CAPABILITIES</p>
           <h2>Across the stack.</h2>
         </div>
 
@@ -444,7 +468,7 @@
       >
         <div class="v2-section-heading">
           <div>
-            <p class="eyebrow mono">04 / CONTINUOUS LEARNING</p>
+            <p class="eyebrow mono">05 / CONTINUOUS LEARNING</p>
             <h2 id="certifications-title">
               Certifications &amp; <em>achievements.</em>
             </h2>
@@ -814,68 +838,10 @@
           </div>
         </div>
       </dialog>
-      <section id="challenge" class="challenge v2-work" aria-labelledby="challenge-title">
-        <div class="section-header">
-          <p class="eyebrow mono">CHESS</p>
-          <h2 id="challenge-title">Challenge Me</h2>
-          <p>Challenge Jeremy to a best-of-three chess match.</p>
-        </div>
-        <div class="challenge-grid">
-          <div class="challenge-panel">
-            <div id="challenge-continue"></div>
-            <div class="challenge-actions">
-              <button type="button" id="start-challenge" class="btn" aria-controls="challenge-form" aria-expanded="false">Start Challenge</button>
-              <button type="button" id="view-rules" class="btn">Rules</button>
-              <button type="button" id="view-leaderboard" class="btn">Leaderboard</button>
-            </div>
-            <form id="challenge-form" hidden>
-              <label>Gamertag <input id="challenge-gamertag" required maxlength="60" autocomplete="nickname"></label>
-              <label>Email (optional) <input id="challenge-email" type="email" maxlength="254" autocomplete="email"></label>
-              <button type="submit" class="btn primary">Create Challenge</button>
-            </form>
-            <p id="challenge-status" role="status"></p>
-            <div id="challenge-match" hidden>
-              <button type="button" id="challenge-copy" class="btn">Copy private match link</button>
-              <label id="promotion-label">Promotion piece
-                <select id="challenge-promotion"><option value="q">Queen</option><option value="r">Rook</option><option value="b">Bishop</option><option value="n">Knight</option></select>
-              </label>
-              <div id="challenge-board" class="chess-board" role="group" aria-label="Chessboard"></div>
-              <ol id="challenge-moves" aria-label="Move history"></ol>
-            </div>
-          </div>
-        </div>
-        <dialog id="challenge-dialog">
-          <h3 id="challenge-dialog-title"></h3>
-          <div id="challenge-dialog-content"></div>
-          <form method="dialog"><button class="btn">Close</button></form>
-        </dialog>
-      </section>
-
-      <section id="publications" class="publication-section" lang="es" aria-labelledby="publication-title">
-        <div class="publication-cover" aria-hidden="true">
-          <span>JEREMY AVALOS ESQUIVEL</span>
-          <strong>Herencia e<br />interpretación</strong>
-          <span>Historia, textos y transformación de las creencias</span>
-          <span>2026</span>
-        </div>
-        <div class="publication-copy">
-          <p class="eyebrow mono">BIBLIOTECA DIGITAL / PUBLICATIONS</p>
-          <h2 id="publication-title">Herencia e interpretación</h2>
-          <p class="publication-subtitle">Historia, textos y transformación de las creencias</p>
-          <p class="mono">Jeremy Avalos Esquivel · 2026 · Español · 875 páginas</p>
-          <p>¿Cómo llegaron comunidades que comparten las Escrituras a formular creencias tan distintas?
-            Jeremy Avalos Esquivel examina la transmisión y la interpretación de los textos bíblicos,
-            los orígenes del cristianismo en el judaísmo antiguo y los debates sobre el Mesías, la Torá,
-            la salvación y el destino humano. A partir de fuentes antiguas e investigaciones académicas,
-            compara cómo distintas tradiciones llegaron a sus conclusiones.</p>
-          <a class="btn primary" href="/publications/herencia">Leer gratis</a>
-        </div>
-      </section>
-
       <section id="contact" class="contact">
         <div class="contact-panel reveal">
           <div class="contact-copy">
-            <p class="eyebrow mono">05 / CONTACT</p>
+            <p class="eyebrow mono">06 / CONTACT</p>
             <h2>Let’s build what’s next.</h2>
             <p>
               Freelance projects, product collaborations and technology
@@ -1062,7 +1028,6 @@
     <script src="i18n.js"></script>
     <script src="fingerprint.js"></script>
     <script src="analytics.js"></script>
-    <script src="challenge.js"></script>
     <script src="script.js"></script>
     <script src="cybernetic-liquid.js"></script>
     <script src="trading-bot.js"></script>

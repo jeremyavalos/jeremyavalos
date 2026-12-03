@@ -63,20 +63,22 @@ const app = require('../src/index');
     const csrfToken = html.match(/name="csrf-token" content="([^"]+)"/)?.[1];
     assert(csrfToken, 'Admin dashboard did not provide a CSRF token');
     assert(html.includes('VISITORS') && html.includes('IPS OBSERVED') && html.includes('TRACKING / INTERACTIONS'));
-    assert(html.includes('CHALLENGE ME'));
+    for (const term of ['CHALLENGES', 'MY TURN', 'WAITING', 'COMPLETED', 'match.js', 'admin/open']) {
+      assert(!html.toLowerCase().includes(term.toLowerCase()), `Game UI remains in admin HTML: ${term}`);
+    }
 
     const dashboardAsset = html.match(/<script src="([^"]*dashboard\.js[^"]*)"/)?.[1];
     assert(dashboardAsset?.includes('?v='), 'Admin dashboard script is not versioned');
     const script = await request(dashboardAsset, { headers });
     const dashboardJs = await script.text();
     assert(script.ok && dashboardJs.includes('/api/admin/visitors') && dashboardJs.includes('/api/admin/ips'));
-    assert(dashboardJs.includes('/api/admin/challenges'));
+    assert(!/challenges|gamertag|loadChallenges|admin\/open/i.test(dashboardJs), 'Game UI remains in admin script');
     assert.strictEqual(script.headers.get('cache-control'), 'private, no-cache, no-store, must-revalidate');
     const stylesheetAsset = html.match(/<link rel="stylesheet" href="([^"]*admin\.css[^"]*)"/)?.[1];
     assert(stylesheetAsset, 'Admin dashboard stylesheet is missing');
     const stylesheet = await request(stylesheetAsset, { headers });
     const dashboardCss = await stylesheet.text();
-    assert(stylesheet.ok && dashboardCss.includes('match-layout'));
+    assert(stylesheet.ok && !/match-layout|chess|board|gamertag/i.test(dashboardCss), 'Game styling remains in admin stylesheet');
 
     const overviewResponse = await request('/api/admin/overview', { headers });
     assert.strictEqual(overviewResponse.status, 200);
@@ -84,13 +86,13 @@ const app = require('../src/index');
       overview: { total_visits: 6, visits_today: 2, visitors: 2, ips_observed: 2, unidentified_visits: 1 }
     });
     assert.strictEqual((await request('/api/challenges', { headers })).status, 404);
-    assert.strictEqual((await request('/api/admin/challenges')).status, 403);
+    assert.strictEqual((await request('/api/admin/challenges', { headers })).status, 404);
     assert.strictEqual((await request('/api/admin/overview', { method: 'POST', headers })).status, 404);
     assert.strictEqual((await request('/admin/logout', { method: 'POST', headers })).status, 403);
     assert.strictEqual((await request('/admin/logout', {
       method: 'POST', headers: { ...headers, 'x-csrf-token': csrfToken }
     })).status, 200);
-    console.log('Admin dashboard, API access, session authentication and CSRF regression checks passed');
+    console.log('Admin analytics-only dashboard, API access, session authentication and CSRF regression checks passed');
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

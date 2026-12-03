@@ -922,7 +922,7 @@ app.get('/admin', async (req, res) => {
   return res.send(`
     <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="${csrfToken}"><title>Admin / Jeremy Avalos</title><link rel="stylesheet" href="/admin/assets/admin.css?v=${adminAssetVersion}"><script src="/admin/assets/dashboard.js?v=${adminAssetVersion}" defer></script></head>
     <body><div class="shell"><header><div><div class="eyebrow">JEREMYAVALOS.XYZ / PRIVATE</div><h1>ADMIN DASHBOARD</h1></div><div class="actions"><button id="refresh">REFRESH</button><button id="logout">LOGOUT</button></div></header>
-    <nav><a href="#overview">OVERVIEW</a><a href="#visitors">VISITORS</a><a href="#ips">IPS</a><a href="#tracking">TRACKING / INTERACTIONS</a><a href="#engagement">CLICKS / PUBLICATIONS</a><a href="#challenge-admin">CHALLENGE ME</a></nav><main>
+    <nav><a href="#overview">OVERVIEW</a><a href="#visitors">VISITORS</a><a href="#ips">IPS</a><a href="#tracking">TRACKING / INTERACTIONS</a><a href="#engagement">CLICKS / PUBLICATIONS</a></nav><main>
     <section id="overview"><div class="section-head"><div><span>01</span><h2>OVERVIEW</h2></div><p id="updated">Loading dashboard…</p></div><div id="overview-content" class="metric-grid"><div class="state">Loading overview…</div></div></section>
     <section id="visitors"><div class="section-head"><div><span>02</span><h2>VISITORS</h2></div><p>First-party browser IDs · location is approximate</p></div><div id="visitors-content"><div class="state">Loading visitors…</div></div><div id="visitor-detail" hidden></div><div id="visitor-pagination" class="pagination"></div></section>
     <section id="ips"><div class="section-head"><div><span>03</span><h2>IPS OBSERVED</h2></div><p>Raw network analytics · location is approximate</p></div><div id="ips-content"><div class="state">Loading IPs…</div></div><div id="ip-detail" hidden></div><div id="ip-pagination" class="pagination"></div></section>
@@ -931,7 +931,6 @@ app.get('/admin', async (req, res) => {
       <form id="engagement-filters"><label>Period <select name="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></label>
       <label>Click type <select name="kind"><option value="">All</option>${interactions.clickTypes.map(kind => `<option>${kind}</option>`).join('')}</select></label>
       <button>Apply</button></form><div id="engagement-content" aria-live="polite"></div></section>
-    <section id="challenge-admin"><div class="section-head"><div><h2>CHALLENGE ME</h2></div></div><ul id="challenge-list" class="aggregate-list"></ul></section>
     </main></div></body></html>
   `);
 
@@ -950,10 +949,6 @@ app.post('/admin/logout', async (req, res) => {
   }
   clearAdminSession(req);
   res.json({ ok: true });
-});
-
-require('./challenge').registerChallenge(app, {
-  parseVisitorId, getClientIpDetails, isAdminAuthenticated, runMiddleware, escapeHtml, adminAssetVersion
 });
 
 const HOST = process.env.HOST || '0.0.0.0';

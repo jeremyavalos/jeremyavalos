@@ -98,11 +98,17 @@ const assert = require("assert/strict");
     true,
   );
   await page.keyboard.press("Enter");
-  await page.locator('.hero a[href="#challenge"]').click();
-  await page.locator('#start-challenge').click();
-  assert(await page.locator('#challenge-form').isVisible());
-  await page.locator('#start-challenge').click();
-  assert.equal(await page.locator('#challenge-form').isVisible(), false);
+  const actions = page.locator(".hero .primary-actions a");
+  assert.deepEqual(await actions.allTextContents().then(labels => labels.map(text => text.replace("↗", "").trim())), [
+    "START A PROJECT", "VIEW WORK", "MY BOOKS",
+  ]);
+  assert.deepEqual(await actions.evaluateAll(links => links.map(link => link.hash)), ["#contact", "#work", "#publications"]);
+  await actions.last().click();
+  assert.equal(new URL(page.url()).hash, "#publications");
+  assert(await page.locator("#books-title").isVisible());
+  assert.deepEqual(await page.locator("#site-nav a").allTextContents(), [
+    "01 LABS", "02 WORK", "03 MY BOOKS", "04 STACK", "05 CERTIFICATIONS", "06 CONTACT",
+  ]);
   await page.locator(".nav-toggle").click();
   assert.equal(
     await page.locator(".nav-toggle").getAttribute("aria-expanded"),
@@ -143,7 +149,7 @@ const assert = require("assert/strict");
         .map((section) => section.id)
         .filter(Boolean),
     ),
-    ["labs", "work", "capabilities", "certifications", "challenge", "publications", "contact"],
+    ["labs", "work", "publications", "capabilities", "certifications", "contact"],
   );
   assert.deepEqual(
     await page.locator("#contact .contact-actions .mono").allTextContents(),
