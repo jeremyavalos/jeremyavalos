@@ -16,7 +16,7 @@ class Preview(SimpleHTTPRequestHandler):
                 self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.end_headers();self.wfile.write(content.encode());return
         super().do_GET()
     def do_POST(self):
-        if self.path=='/api/analytics/track':
+        if self.path in ('/api/analytics', '/api/analytics/track'):
             self.rfile.read(int(self.headers.get('Content-Length',0)))
             self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{"returning_visitor":false}');return
         self.send_error(404)

@@ -17,6 +17,8 @@ const bcrypt = require('bcrypt');
 const { isIP, BlockList } = require('net');
 const path = require('path');
 const db = require('./db');
+const interactions = require('./interactions');
+const { registerPublication } = require('./publication');
 const { createGeolocationService, isPublicIp, normalizeIp } = require('./geolocation');
 const { parseUserAgent } = require('./userAgent');
 const { identifyStoredEvent, lastRecognized, recognized } = require('./eventIdentification');
@@ -185,28 +187,15 @@ function requireAllowedOrigin(req, res, next) {
 // Validate the origin before reflecting it in the CORS headers.
 app.use('/api', requireAllowedOrigin, cors({ origin: true, credentials: true }), apiLimiter);
 
-// Retention: remove analytics older than 90 days on startup, and run daily.
-async function cleanExpiredAnalytics() {
-  await db.query("DELETE FROM analytics_events WHERE created_at < now() - interval '90 days'");
-  await db.query('DELETE FROM ip_geolocation_cache c WHERE NOT EXISTS (SELECT 1 FROM analytics_events ae WHERE ae.ip = c.ip)');
-}
-
-(async () => {
-  if (process.env.NODE_ENV === 'test') return;
-  try {
-    await cleanExpiredAnalytics();
-  } catch (e) {
-    console.error('analytics retention cleanup failed');
+registerPublication(app, {
+  origin: requireAllowedOrigin,
+  // Unless the Railway HTTP edge is verified as the only ingress, use the
+  // socket peer and share the budget behind that peer.
+  keyGenerator: req => {
+    const ip = process.env.RAILWAY_PUBLIC_EDGE_ONLY === '1' ? req.get('X-Real-IP') : null;
+    return isIP(ip || '') ? ip : req.socket.remoteAddress;
   }
-  setInterval(async () => {
-    try {
-      await cleanExpiredAnalytics();
-    } catch (e) {
-      console.error('analytics retention cleanup failed');
-    }
-  }, 24 * 60 * 60 * 1000);
-}
-)();
+});
 
 function parseVisitorId(value) {
   if (value == null || value === '') return null;
@@ -216,11 +205,12 @@ function parseVisitorId(value) {
 
 const TRACKING_FIELDS = ['ref', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 const PUBLIC_EVENT_TYPES = new Set([
+  ...interactions.eventTypes,
   'page_view', 'section_view', 'contact_opened',
   'returning_popup_shown', 'returning_popup_email_opened', 'returning_popup_email_submitted',
   'returning_popup_dismissed', 'returning_popup_start_project', 'returning_popup_details_opened'
 ]);
-const SECTION_NAMES = new Set(['HOME', 'WORK', 'CAPABILITIES', 'ABOUT', 'CONTACT']);
+const SECTION_NAMES = new Set(['HOME', 'WORK', 'CAPABILITIES', 'ABOUT', 'CONTACT', 'PUBLICATIONS']);
 function parseTracking(req) {
   const tracking = {};
   for (const field of TRACKING_FIELDS) {
@@ -329,9 +319,9 @@ function parseAnalyticsEvent(req, signed = false) {
   const body = req.body || {};
   const { path, referrer } = body;
   if (signed) {
-    const allowed = new Set(['event_id', 'path', 'referrer', 'visitor_id', 'fingerprint', 'event_type', 'section_name', ...TRACKING_FIELDS]);
+    const allowed = new Set(['event_id', 'path', 'referrer', 'visitor_id', 'fingerprint', 'event_type', 'section_name', ...TRACKING_FIELDS, 'kind', 'element', 'section', 'reading_session', 'page', 'seconds']);
     if (Object.keys(body).some(field => !allowed.has(field) ||
-        (body[field] != null && typeof body[field] !== 'string')) ||
+        (body[field] != null && typeof body[field] !== (['page', 'seconds'].includes(field) ? 'number' : 'string'))) ||
         typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.length > 1024 ||
         /[\x00-\x1f\x7f]/.test(path) ||
         (referrer != null && (referrer.length > 2048 || /[\x00-\x1f\x7f]/.test(referrer))) ||
@@ -349,7 +339,14 @@ function parseAnalyticsEvent(req, signed = false) {
   if ((eventType === 'section_view' && !SECTION_NAMES.has(sectionName)) || (eventType !== 'section_view' && sectionName)) {
     return { error: 'invalid section' };
   }
-  return { fingerprint, visitorId, tracking, eventType, sectionName, path, referrer: referrer || req.get('Referer') || null };
+  const interaction = interactions.eventTypes.includes(eventType) ? interactions.parseInteraction(eventType, body) : null;
+  if (interactions.eventTypes.includes(eventType) && (!signed || !interaction)) return { error: 'invalid interaction' };
+  return {
+    fingerprint, visitorId, tracking, eventType, sectionName,
+    path: interaction && !/^\/[a-z0-9/._-]{0,120}$/i.test(path) ? '/' : path,
+    referrer: interaction ? null : referrer || req.get('Referer') || null,
+    interaction
+  };
 }
 
 async function storeAnalyticsEvent(client, event, { ip, source: ipSource }, headers) {
@@ -388,7 +385,15 @@ async function storeAnalyticsEvent(client, event, { ip, source: ipSource }, head
       };
     }
   }
-  const inserted = await client.query(
+  const inserted = event.interaction ? await client.query(`
+    INSERT INTO analytics_events (path, user_agent, device_category, browser_family,
+      ip, visitor_id, event_type, device_name, device_type, operating_system,
+      operating_system_version, browser, browser_version, fingerprint, ip_source, interaction)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+    [path, rawUserAgent, ua.device_type, ua.browser, ip, visitorId, eventType,
+      ua.device_name, ua.device_type, ua.operating_system, ua.operating_system_version,
+      ua.browser, ua.browser_version, fingerprint, ipSource, event.interaction]
+  ) : await client.query(
     'INSERT INTO analytics_events (path, referrer, user_agent, device_category, browser_family, country, ip, visitor_id, ref, utm_source, utm_medium, utm_campaign, utm_content, utm_term, event_type, section_name, device_name, device_type, operating_system, operating_system_version, browser, browser_version, fingerprint, ip_source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING id, created_at',
     [normalizeAnalyticsPath(path), referrer, rawUserAgent, ua.device_type, ua.browser, null, ip, visitorId, tracking.ref, tracking.utm_source, tracking.utm_medium, tracking.utm_campaign, tracking.utm_content, tracking.utm_term, eventType, sectionName, ua.device_name, ua.device_type, ua.operating_system, ua.operating_system_version, ua.browser, ua.browser_version, fingerprint, ipSource]
   );
@@ -495,6 +500,20 @@ app.post('/api/leads', leadLimiter, async (req, res) => {
   }
 });
 
+app.get('/api/admin/interactions', requireAdmin, async (req, res) => {
+  const days = Number(req.query.days ?? 30);
+  const kind = req.query.kind || null;
+  if (!Number.isInteger(days) || days < 1 || days > 365 || (kind && !interactions.clickTypes.includes(kind))) {
+    return res.status(400).json({ error: 'invalid filters' });
+  }
+  try {
+    res.json(await interactions.report(db, { days, kind }));
+  } catch (error) {
+    console.error('admin interactions error', error);
+    res.status(500).json({ error: 'server error' });
+  }
+});
+
 // Admin-only identified visitors. Legacy events with no visitor_id remain in the raw IP view.
 app.get('/api/admin/visitors', async (req, res) => {
   try {
@@ -556,7 +575,7 @@ app.get('/api/admin/visitors/:visitorId', async (req, res) => {
       (array_agg(device_category ORDER BY created_at DESC) FILTER (WHERE device_category IS NOT NULL))[1] AS device_category,
       (array_agg(user_agent ORDER BY created_at DESC) FILTER (WHERE user_agent IS NOT NULL))[1] AS user_agent
       FROM analytics_events WHERE visitor_id = $1`, [visitorId]);
-    const q = await db.query(`SELECT fingerprint, path, referrer, ref, utm_source, utm_medium, utm_campaign, utm_content, utm_term, event_type, section_name, ip_source,
+    const q = await db.query(`SELECT fingerprint, path, referrer, ref, utm_source, utm_medium, utm_campaign, utm_content, utm_term, event_type, section_name, ip_source, interaction,
       user_agent, device_category, browser_family, device_name, device_type, operating_system,
       operating_system_version, browser, browser_version, ip, country, region, city, timezone, asn_org, created_at
       FROM analytics_events WHERE visitor_id = $1 ORDER BY created_at DESC, id DESC`, [visitorId]);
@@ -608,6 +627,7 @@ app.get('/api/admin/visitors/:visitorId', async (req, res) => {
     res.json({ visitor: { visitor_id: visitorId, country: s.country, region: s.region, city: s.city, timezone: s.timezone, asn_org: s.asn_org, browser_family: s.browser_family, device_category: s.device_category, user_agent: s.user_agent, latest_device: displayEvents.get(latest) || forDisplay(latest),
       last_device_recognized: lastRecognized(events, 'device_name'),
       last_browser_recognized: lastRecognized(events, 'browser'), first_seen: s.first_seen, last_seen: s.last_seen, total_visits: Number(s.total_visits), active_days:activeDays, session_count:sessions.length, primary_device:mostCommon(events,'device_name'), primary_browser:mostCommon(events,'browser'), recent_source:recentSource ? { source:recentSource.utm_source, referrer_label:readableReferrer(recentSource.referrer) } : null, acquisition: firstTouch ? { ...firstTouch, source: firstTouch.utm_source, medium: firstTouch.utm_medium, campaign: firstTouch.utm_campaign, referrer_label: readableReferrer(firstTouch.referrer) } : null, page_summary:{ pages, first_section:events.at(-1)?.page_name||null, last_section:events[0]?.page_name||null, most_viewed:pages[0]?.name||null, contact_visits:sectionCounts.get('CONTACT')||0 }, sessions: displayedSessions,
+      last_book_page: events.find(event => event.event_type === 'book_page')?.interaction?.page ?? null,
       observed_ips: observed.rows.map(ip => ({ ...ip, visits: Number(ip.visits) })),
       fingerprints: [...new Set(events.map(event => event.fingerprint).filter(Boolean))],
       recent_visits: [...displayEvents.values()],
@@ -902,11 +922,15 @@ app.get('/admin', async (req, res) => {
   return res.send(`
     <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="${csrfToken}"><title>Admin / Jeremy Avalos</title><link rel="stylesheet" href="/admin/assets/admin.css?v=${adminAssetVersion}"><script src="/admin/assets/dashboard.js?v=${adminAssetVersion}" defer></script></head>
     <body><div class="shell"><header><div><div class="eyebrow">JEREMYAVALOS.XYZ / PRIVATE</div><h1>ADMIN DASHBOARD</h1></div><div class="actions"><button id="refresh">REFRESH</button><button id="logout">LOGOUT</button></div></header>
-    <nav><a href="#overview">OVERVIEW</a><a href="#visitors">VISITORS</a><a href="#ips">IPS</a><a href="#tracking">TRACKING / INTERACTIONS</a></nav><main>
+    <nav><a href="#overview">OVERVIEW</a><a href="#visitors">VISITORS</a><a href="#ips">IPS</a><a href="#tracking">TRACKING / INTERACTIONS</a><a href="#engagement">CLICKS / PUBLICATIONS</a></nav><main>
     <section id="overview"><div class="section-head"><div><span>01</span><h2>OVERVIEW</h2></div><p id="updated">Loading dashboard…</p></div><div id="overview-content" class="metric-grid"><div class="state">Loading overview…</div></div></section>
     <section id="visitors"><div class="section-head"><div><span>02</span><h2>VISITORS</h2></div><p>First-party browser IDs · location is approximate</p></div><div id="visitors-content"><div class="state">Loading visitors…</div></div><div id="visitor-detail" hidden></div><div id="visitor-pagination" class="pagination"></div></section>
     <section id="ips"><div class="section-head"><div><span>03</span><h2>IPS OBSERVED</h2></div><p>Raw network analytics · location is approximate</p></div><div id="ips-content"><div class="state">Loading IPs…</div></div><div id="ip-detail" hidden></div><div id="ip-pagination" class="pagination"></div></section>
     <section id="tracking"><div class="section-head"><div><span>04</span><h2>TRACKING / INTERACTIONS</h2></div><p>First-party events, referrals and page activity</p></div><div id="tracking-content"><div class="state">Loading tracking…</div></div><div id="tracking-detail" hidden></div><div id="tracking-pagination" class="pagination"></div></section>
+    <section id="engagement"><div class="section-head"><div><h2>CLICKS / PUBLICATIONS</h2></div></div>
+      <form id="engagement-filters"><label>Period <select name="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></label>
+      <label>Click type <select name="kind"><option value="">All</option>${interactions.clickTypes.map(kind => `<option>${kind}</option>`).join('')}</select></label>
+      <button>Apply</button></form><div id="engagement-content" aria-live="polite"></div></section>
     </main></div></body></html>
   `);
 

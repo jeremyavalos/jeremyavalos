@@ -3,23 +3,6 @@ if (year) {
   year.textContent = new Date().getFullYear();
 }
 
-// Random first-party browser installation ID for private analytics association.
-// It contains no user attributes and is never derived from device or network data.
-function getOrCreateVisitorId() {
-  try {
-    const existing = document.cookie.split('; ').find(part => part.startsWith('visitor_id='))?.split('=')[1];
-    const decoded = existing ? decodeURIComponent(existing) : '';
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(decoded)) return decoded;
-    if (typeof window.crypto?.randomUUID !== 'function') return null;
-    const visitorId = window.crypto.randomUUID();
-    const secure = location.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = `visitor_id=${encodeURIComponent(visitorId)}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
-    return visitorId;
-  } catch (e) {
-    return null;
-  }
-}
-
 const navToggle = document.querySelector(".nav-toggle");
 const navLinks = document.querySelector(".nav-links");
 
@@ -110,27 +93,6 @@ window.addEventListener("scroll", requestParallax, { passive: true });
 window.addEventListener("resize", requestParallax);
 updateParallax();
 
-async function postAnalytics(event) {
-  const body = JSON.stringify({ ...event, event_id: window.crypto.randomUUID() });
-  // A recovered request reuses its event ID. The gateway uses a fresh nonce per attempt.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
-    try {
-      const response = await fetch('/api/analytics', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
-        credentials: 'same-origin', keepalive: true, signal: controller.signal
-      });
-      if (response.status < 500 || attempt === 2) return response;
-    } catch (error) {
-      if (attempt === 2) throw error;
-    } finally {
-      clearTimeout(timer);
-    }
-    await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-  }
-}
-
 // Privacy-friendly analytics ping (non-blocking)
 try {
   (function sendAnalytics(){
@@ -148,7 +110,7 @@ try {
       document.querySelector('#contact a')?.addEventListener('click',()=>sendEvent({event_type:'contact_opened',path:`${location.pathname}#contact`}).catch(()=>{}),{once:true});
       if ('IntersectionObserver' in window) {
         const seen=new Set(); const dwellTimers=new Map();
-        const targets=[['HOME',document.querySelector('main#home > .hero')],['CAPABILITIES',document.getElementById('capabilities')],['WORK',document.getElementById('work')],['ABOUT',document.getElementById('about')],['CONTACT',document.getElementById('contact')]].filter(([,node])=>node);
+        const targets=[['HOME',document.querySelector('main#home > .hero')],['CAPABILITIES',document.getElementById('capabilities')],['WORK',document.getElementById('work')],['ABOUT',document.getElementById('about')],['CONTACT',document.getElementById('contact')],['PUBLICATIONS',document.getElementById('publications')]].filter(([,node])=>node);
         const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{
           const name=entry.target.dataset.analyticsSection;
           if(entry.isIntersecting&&entry.intersectionRatio>=0.55&&!seen.has(name)&&!dwellTimers.has(name)){
@@ -283,7 +245,8 @@ try {
     submit.disabled = true;
     status.textContent = 'SENDING…';
     try {
-      const API = window.API_BASE || 'REPLACE_WITH_RAILWAY_URL';
+      const API = window.API_BASE;
+      if (!API) throw new Error('Contact service unavailable');
       const response = await fetch(`${API}/api/leads`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ email, visitor_id:eligibleVisitorId }) });
       if (!response.ok) throw new Error('lead submission failed');
       trackPopup('returning_popup_email_submitted');

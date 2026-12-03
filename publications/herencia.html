@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Herencia e interpretación · Biblioteca de Jeremy Avalos</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/publications.css">
+  <script src="/fingerprint.js" defer></script>
+  <script src="/analytics.js" defer></script>
+  <script src="/publications/reader.js" defer></script>
+</head>
+<body class="publication-reader">
+  <main id="reader">
+    <header class="reader-heading">
+      <a href="/#publications">← Biblioteca</a>
+      <h1>Herencia e interpretación</h1>
+    </header>
+    <p id="reader-error" role="status"></p>
+    <div id="reader-controls" hidden>
+      <div class="reader-toolbar">
+        <button id="previous" type="button">← Anterior</button>
+        <form id="page-form"><label for="page-number">Página</label>
+          <input id="page-number" type="number" min="1" required inputmode="numeric">
+          <span id="page-total"></span><button type="submit">Ir</button>
+        </form>
+        <button id="next" type="button">Siguiente →</button>
+        <button id="zoom-out" type="button" aria-label="Reducir zoom">−</button>
+        <output id="zoom">100 %</output>
+        <button id="zoom-in" type="button" aria-label="Aumentar zoom">+</button>
+        <label>Tema <select id="theme"><option value="light">Claro</option><option value="dark">Oscuro</option><option value="sepia">Sepia</option></select></label>
+        <button id="fullscreen" type="button" hidden>Pantalla completa</button>
+      </div>
+      <div class="reader-tools">
+        <details>
+          <summary>Índice</summary>
+          <label for="chapters">Ir al capítulo</label>
+          <select id="chapters"><option value="">Selecciona un capítulo</option></select>
+        </details>
+        <details>
+          <summary>Buscar</summary>
+          <form id="book-search" role="search">
+            <label for="search-word">Palabras</label>
+            <input type="search" id="search-word" required maxlength="92" autocomplete="off">
+            <button type="submit">Buscar</button>
+          </form>
+          <div id="search-results" aria-live="polite"></div>
+        </details>
+      </div>
+    </div>
+    <div class="reader-stage" id="reader-stage" tabindex="0" aria-label="Página del libro">
+      <p id="page-status" role="status"></p>
+      <button id="retry-page" type="button" hidden>Reintentar página</button>
+      <img id="book-page" alt="" hidden draggable="false">
+    </div>
+  </main>
+</body>
+</html>

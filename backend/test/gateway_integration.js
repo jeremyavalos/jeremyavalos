@@ -32,6 +32,7 @@ const railwayOrigin = 'https://railway.test';
 const testIp = '198.51.100.53';
 const otherIp = '2001:db8:5555::27';
 const visitors = [randomUUID(), randomUUID(), randomUUID()];
+const browserVisitors = [];
 
 function signature(body, ip = testIp, options = {}) {
   const time = options.time || String(Math.floor(Date.now() / 1000));
@@ -182,7 +183,7 @@ async function listen(server) {
           if (req.url === '/api/analytics') {
             // This adapter simulates Vercel replacing any caller-supplied address.
             const headers = new Headers(req.headers);
-            headers.set('X-Real-IP', testIp);
+            headers.set('X-Real-IP', req.headers.cookie?.includes('reader-test=1') ? '203.0.113.181' : testIp);
             const result = await createGateway({ ...env, ANALYTICS_PUBLIC_ORIGIN: origin }, relay)(
               new Request(origin + req.url, { method: req.method, headers, body: req, duplex: 'half' })
             );
@@ -193,8 +194,20 @@ async function listen(server) {
             }
             res.writeHead(result.status, Object.fromEntries(result.headers));
             res.end(body);
+          } else if (req.url === '/api/publication-config') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ origin }));
+          } else if (req.url.startsWith('/publication/')) {
+            const body = [];
+            for await (const chunk of req) body.push(chunk);
+            const upstream = await request(railwayBase + req.url, {
+              method: req.method,
+              ...(req.method === 'POST' ? { body: Buffer.concat(body), headers: { 'Content-Type': 'application/json' } } : {})
+            });
+            res.writeHead(upstream.status, Object.fromEntries(upstream.headers));
+            res.end(Buffer.from(await upstream.arrayBuffer()));
           } else {
-            const name = new URL(req.url, origin).pathname === '/' ? 'index.html' : new URL(req.url, origin).pathname.slice(1);
+            const name = new URL(req.url, origin).pathname === '/' ? 'index.html' : new URL(req.url, origin).pathname.slice(1).replace(/^publications\/herencia$/, 'publications/herencia.html');
             const resolved = path.resolve(__dirname, '../..', name);
             if (!resolved.startsWith(path.resolve(__dirname, '../..') + path.sep) || !/\.(html|js|css)$/.test(name)) {
               return res.writeHead(404).end();
@@ -228,15 +241,118 @@ async function listen(server) {
         assert.equal(data.rows[0].visitor_id, data.rows[1].visitor_id);
         assert(data.rows.every(row => row.ip === testIp && row.ip_source === 'vercel-gateway' && row.utm_source === 'local'));
         assert((await context.cookies()).some(cookie => cookie.name === '__Host-analytics-visitor' && cookie.secure && cookie.httpOnly));
+        if (process.env.PUBLICATION_DIRECTORY) {
+          const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+          await mobile.route('https://**/*', route => route.abort());
+          await mobile.addCookies([{ name: 'reader-test', value: '1', url: origin }]);
+          const reader = await mobile.newPage();
+          await reader.goto(origin);
+          await reader.bringToFront();
+          await reader.locator('#publications').scrollIntoViewIfNeeded();
+          await reader.getByRole('link', { name: 'Leer gratis' }).click();
+          await reader.waitForURL('**/publications/herencia');
+          await reader.locator('#book-page').waitFor({ state: 'visible' });
+          const cookie = (await mobile.cookies()).find(value => value.name === 'visitor_id');
+          browserVisitors.push(cookie.value);
+          assert.equal(await reader.locator('#page-number').inputValue(), '1');
+          await reader.locator('#next').click();
+          await reader.getByRole('img', { name: /página 2 de 875/ }).waitFor();
+          await reader.locator('#theme').selectOption('sepia');
+          assert.equal(await reader.locator('#reader').getAttribute('data-theme'), 'sepia');
+          await reader.locator('#zoom-in').click();
+          assert.equal(await reader.locator('#zoom').textContent(), '125 %');
+          await reader.locator('#fullscreen').click();
+          assert.equal(await reader.locator('#fullscreen').getAttribute('aria-pressed'), 'true');
+          await reader.locator('#fullscreen').click();
+          await reader.getByText('Índice', { exact: true }).click();
+          await reader.locator('#chapters').selectOption('95');
+          await reader.getByRole('img', { name: /página 95 de 875/ }).waitFor();
+          await reader.getByText('Buscar', { exact: true }).first().click();
+          await reader.locator('#search-word').fill('judaísmo');
+          await reader.locator('#book-search button').click();
+          await reader.locator('#search-results button').first().waitFor();
+          await reader.reload();
+          await reader.getByRole('img', { name: /página 95 de 875/ }).waitFor();
+          assert.equal(await reader.locator('#theme').inputValue(), 'sepia');
+          assert(await reader.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+          let history;
+          for (let attempt = 0; attempt < 20; attempt++) {
+            history = await db.query('SELECT event_type, interaction FROM analytics_events WHERE visitor_id=$1', [cookie.value]);
+            if (history.rows.some(row => row.event_type === 'click') &&
+                history.rows.some(row => row.event_type === 'book_page' && row.interaction.page === 95)) break;
+            await delay(100);
+          }
+          assert(history.rows.some(row => row.event_type === 'click' && row.interaction.kind === 'publication'));
+          assert(history.rows.some(row => row.event_type === 'book_page' && row.interaction.page === 95));
+          console.log('Mobile Chromium verified reader, search, index, zoom, fullscreen, themes, saved page and shared visitor history');
+          await mobile.close();
+        }
         console.log('Chromium staging passed: real browser, gateway, authenticated Railway route and PostgreSQL');
       } finally {
         await browser?.close();
         await new Promise(resolve => web.close(resolve));
       }
     }
+    const adminLogin = await request(railwayBase + '/admin/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'gateway-test', password: 'local-only' })
+    });
+    assert.equal(adminLogin.status, 200);
+    const admin = { Cookie: adminLogin.headers.get('set-cookie').split(';')[0] };
+    const reportUrl = railwayBase + '/api/admin/interactions?days=7&kind=social';
+    assert.equal((await request(reportUrl)).status, 403);
+    const reportBefore = await (await request(reportUrl, { headers: admin })).json();
+    const reader = visitors[2];
+    const reading_session = randomUUID();
+    const click = event(reader, { event_type: 'click', kind: 'social', element: 'GitHub', section: 'hero' });
+    const page = event(reader, { event_type: 'book_page', reading_session, page: 95 });
+    // Use a fresh network budget after the limiter-specific checks above.
+    const interactionNetwork = { 'X-Real-IP': '203.0.113.178' };
+    for (const input of [click, click, page,
+      event(reader, { event_type: 'book_open', reading_session }),
+      event(reader, { event_type: 'book_active', reading_session, page: 95, seconds: 30 })]) {
+      assert.equal((await forward(input, interactionNetwork)).status, 200);
+    }
+    assert.equal((await forward({ ...page, event_id: randomUUID(), page: 876 }, interactionNetwork)).status, 400);
+    assert.equal((await forward({ ...click, event_id: randomUUID(), input_value: 'private' }, interactionNetwork)).status, 400);
+    const reportResponse = await request(reportUrl, { headers: admin });
+    assert.equal(reportResponse.status, 200);
+    const report = await reportResponse.json();
+    for (const [metric, increment] of Object.entries({ clicks: 1, opens: 1, sessions: 1, active_seconds: 30 })) {
+      assert.equal(Number(report[metric]) - Number(reportBefore[metric]), increment);
+    }
+    assert(report.chapters.some(chapter => chapter.title.includes('orígenes del cristianismo')));
+    const details = await (await request(railwayBase + '/api/admin/visitors/' + reader, { headers: admin })).json();
+    assert.equal(details.visitor.last_book_page, 95);
+    assert.equal(details.visitor.recent_visits.filter(row => row.event_type === 'click').length, 1);
+    assert.equal(details.visitor.recent_visits.find(row => row.event_type === 'click').interaction.section, 'hero');
+    if (process.env.PUBLICATION_DIRECTORY) {
+      const book = railwayBase + '/publication/herencia';
+      const metadata = await (await request(book + '/metadata')).json();
+      assert.equal(metadata.pageCount, 875);
+      const image = await request(book + '/page/875', { headers: { Range: 'bytes=0-100' } });
+      assert.equal(image.status, 200);
+      assert.match(image.headers.get('content-type'), /^image\//);
+      assert.match(image.headers.get('cache-control'), /no-store/);
+      await image.arrayBuffer();
+      for (const resource of ['original.pdf', 'search.json', 'page/876', 'page/%2e%2e%2Foriginal.pdf']) {
+        assert.equal((await request(book + '/' + resource)).status, 404);
+      }
+      assert.equal((await request(book + '/metadata', { headers: { Origin: 'https://other.example' } })).status, 403);
+      const search = () => request(book + '/search', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'judaísmo' })
+      });
+      const result = await (await search()).json();
+      assert.deepEqual(Object.keys(result), ['pages']);
+      assert(result.pages.length > 0 && result.pages.length <= 40);
+      assert(result.pages.every(Number.isInteger));
+      for (let i = 0; i < (process.env.STAGING_PLAYWRIGHT ? 13 : 14); i++) assert.equal((await search()).status, 200);
+      assert.equal((await search()).status, 429);
+    }
     console.log('Gateway HMAC, payload integrity, replay, private bypass, IPv4/IPv6, limits, lost response and geolocation passed');
   } finally {
-    await db.query('DELETE FROM analytics_events WHERE visitor_id = ANY($1::uuid[]) OR ref = $2', [visitors, 'gateway-browser']);
+    await db.query('DELETE FROM analytics_events WHERE visitor_id = ANY($1::uuid[]) OR ref = $2', [[...visitors, ...browserVisitors], 'gateway-browser']);
     await new Promise(resolve => railway.close(resolve));
     await db.pool.end();
   }

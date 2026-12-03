@@ -57,6 +57,7 @@
       ...pages.map((point, index) => {
         const button = document.createElement("button");
         button.type = "button";
+        button.dataset.track = "Certificate carousel page";
         button.setAttribute(
           "aria-label",
           `Certificate page ${index + 1} of ${pages.length}`,

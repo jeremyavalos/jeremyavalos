@@ -1,6 +1,6 @@
 const {
   chromium,
-} = require("/home/jeremex/Desktop/PROJETCS/Yatchslifemaster/node_modules/playwright");
+} = require(process.env.STAGING_PLAYWRIGHT || "/home/jeremex/Desktop/PROJETCS/Yatchslifemaster/node_modules/playwright");
 const fs = require("fs");
 const assert = require("assert/strict");
 (async () => {
@@ -98,6 +98,25 @@ const assert = require("assert/strict");
     true,
   );
   await page.keyboard.press("Enter");
+  const actions = page.locator(".hero .primary-actions a");
+  assert.deepEqual(await actions.allTextContents().then(labels => labels.map(text => text.replace("↗", "").trim())), [
+    "START A PROJECT", "VIEW WORK", "MY BOOKS",
+  ]);
+  assert.deepEqual(await actions.evaluateAll(links => links.map(link => link.hash)), ["#contact", "#work", "#publications"]);
+  await actions.last().click();
+  assert.equal(new URL(page.url()).hash, "#publications");
+  assert(await page.locator("#books-title").isVisible());
+  const booksEyebrow = page.locator("#publications .v2-section-heading .eyebrow");
+  assert.equal(await booksEyebrow.innerText(), "03 / MY BOOKS");
+  assert.equal(await page.locator("#work + #publications").count(), 1);
+  const eyebrowStyle = locator => locator.evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.letterSpacing, style.color];
+  });
+  assert.deepEqual(await eyebrowStyle(booksEyebrow), await eyebrowStyle(page.locator("#work .v2-section-heading .eyebrow")));
+  assert.deepEqual(await page.locator("#site-nav a").allTextContents(), [
+    "01 LABS", "02 WORK", "03 MY BOOKS", "04 STACK", "05 CERTIFICATIONS", "06 CONTACT",
+  ]);
   await page.locator(".nav-toggle").click();
   assert.equal(
     await page.locator(".nav-toggle").getAttribute("aria-expanded"),
@@ -138,7 +157,7 @@ const assert = require("assert/strict");
         .map((section) => section.id)
         .filter(Boolean),
     ),
-    ["labs", "work", "capabilities", "certifications", "contact"],
+    ["labs", "work", "publications", "capabilities", "certifications", "contact"],
   );
   assert.deepEqual(
     await page.locator("#contact .contact-actions .mono").allTextContents(),
@@ -147,6 +166,7 @@ const assert = require("assert/strict");
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
   await page.locator('[data-language-option="es"]').click();
   assert.equal(await page.locator("html").getAttribute("lang"), "es");
+  assert.equal(await booksEyebrow.innerText(), "03 / MY BOOKS");
   assert.equal(
     (await page.locator("#work-title").innerText()).replace(/\s+/g, " "),
     "Creado para el mundo real.",
@@ -182,7 +202,7 @@ const assert = require("assert/strict");
   for (const card of await page.locator(".v2-card").all())
     assert((await card.locator(".v2-tags span").count()) <= 4);
   await page.locator("#work .v2-explore").first().click();
-  await page.waitForURL("**/project-yachts-life-master.html");
+  await page.waitForURL("**/project-metanoia.html");
   await page.locator(".v2-technical summary").focus();
   await page.keyboard.press("Enter");
   assert((await page.locator(".v2-technical").getAttribute("open")) !== null);
@@ -202,7 +222,7 @@ const assert = require("assert/strict");
     await np
       .locator("h1")
       .innerText()
-      .then((t) => t.includes("Yachts Life Master")),
+      .then((t) => t.includes("Metanoia")),
   );
   await nojs.close();
   assert.deepEqual(errors, []);

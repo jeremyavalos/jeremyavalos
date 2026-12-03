@@ -49,7 +49,9 @@ assert.strictEqual(parseFingerprint(null), null);
 for (const value of ['invalid', 'a'.repeat(100), {}, 123]) assert.strictEqual(parseFingerprint(value), false);
 
 const source = fs.readFileSync(path.join(__dirname, '../../script.js'), 'utf8');
-const tracking = source.slice(source.indexOf('async function postAnalytics'), source.indexOf('// Returning visitor prompt.'));
+const analytics = fs.readFileSync(path.join(__dirname, '../../analytics.js'), 'utf8');
+const tracking = analytics.slice(analytics.indexOf('async function postAnalytics'), analytics.indexOf('function trackPortfolioEvent')) +
+  source.slice(source.indexOf('// Privacy-friendly analytics'), source.indexOf('// Returning visitor prompt.'));
 let captured;
 vm.runInNewContext(tracking, {
   window: { crypto: { randomUUID: () => '22222222-2222-4222-8222-222222222222' }, getFingerprint: () => fingerprint },

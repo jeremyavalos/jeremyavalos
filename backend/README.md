@@ -96,3 +96,58 @@ Keep `DATABASE_URL`, `IPINFO_TOKEN`, and `SESSION_SECRET` in Railway. Vercel mus
 2. After approval deploy Railway with the key and `ANALYTICS_REQUIRE_GATEWAY` unset. Confirm the signed endpoint, canonical CORS, legacy tracking, database health and admin login. Deploy the Vercel function and frontend together with the matching secret only after Railway is ready. Use the approved source SHA to build both. Neither client sends the same event to both paths.
 3. Observe aggregate counts and gateway error rates during overlap. Confirm the expected change to `vercel-gateway` as the source. After the old browser asset has drained to an accepted threshold, enable `ANALYTICS_REQUIRE_GATEWAY=1` and verify unsigned requests are denied. Previously opened tabs can retain old code indefinitely. Closing the unsigned path trades compatibility with those tabs for authentication. Do not describe the retirement as guaranteed lossless.
 4. To roll back, re-enable the legacy endpoint on Railway first, retaining the signed route for still-open new clients. Verify the legacy path in staging and health/admin in production, then restore the approved previous Vercel deployment. Leave the additive tables and all analytics records intact. Keep the signed route until new browser assets have drained, then decide whether to roll Railway back. The rollback temporarily restores the legacy IP and trust behavior; coordinate approval and timing. Rotating the shared key also invalidates signed visitor cookies until they are cleared and rebound. Keep the key stable through this rollout.
+
+## Publications in staging
+
+Use the dedicated `jeremyavalos-analytics-staging` Railway project and its
+`gateway-backend` service. Its environment is named `production` inside that
+isolated project. Point Vercel Preview's existing signed gateway at staging
+Railway and use the same canonical staging origin in Railway's `CORS_ORIGIN`
+and Vercel's `ANALYTICS_PUBLIC_ORIGIN`. Keep the existing HMAC secret in both
+services and `ANALYTICS_REQUIRE_GATEWAY=1` on Railway.
+
+1. Deploy the candidate `backend/` as the Railway service root. Its existing
+   start script applies the additive migration. Deploy the candidate to the
+   dedicated Vercel staging project as a Preview and route the staging domain
+   to that Preview.
+2. On the staging Railway backend, mount a separate private volume at
+   `/data/publications`. Set
+   `PUBLICATION_DIRECTORY=/data/publications/herencia`. Keep the reader on one
+   replica with a mounted volume. Leave `RAILWAY_PUBLIC_EDGE_ONLY` unset
+   unless the Railway ingress boundary has been verified.
+3. Prepare the original locally (Python 3 and Poppler's `pdftoppm` and
+   `pdftotext` are required). Choose a fresh directory outside the checkout.
+
+   ```sh
+   private_dir="$(mktemp -d)"
+   python3 backend/scripts/prepare_publication.py \
+     "$HOME/Downloads/HERENCIA E INTERPRETACION - JEREMY AVALOS.pdf" \
+     "$private_dir/herencia"
+   ```
+
+4. Link the Railway CLI to staging from an empty directory, then transfer the
+   private directory using a registered Railway SSH key. Upload the readiness marker last. Use a fresh destination
+   on the volume when updating an edition, then switch the environment variable.
+
+   ```sh
+   mkdir "$private_dir/railway-link"
+   cd "$private_dir/railway-link"
+   railway link --project 41e37d9d-288f-4d46-a0c1-17b747aa10f8 \
+     --environment 2ca73207-4eab-499e-a01a-530e33310ae2 \
+     --service 1eacfe79-85b3-40e4-a1ce-50f70ae7fe93
+   mv "$private_dir/herencia/ready" "$private_dir/ready"
+   railway ssh keys list
+   # Replace VOLUME_ID with the publication volume shown by railway volume list.
+   railway volume files --volume VOLUME_ID upload "$private_dir/herencia" /herencia --concurrency 8
+   railway volume files --volume VOLUME_ID upload "$private_dir/ready" /herencia/ready
+   ```
+
+The publication API exposes chapter metadata, one raster page per request and
+bounded search results containing page numbers. The original and search index
+remain on the private volume. The reader limits page and search requests
+independently of analytics. Reading time is approximate. It measures foreground
+activity, stops after two minutes without interaction, and opens a new reading
+session after thirty minutes of inactivity. Click and reader events use the
+existing visitor cookie and signed analytics gateway. The dashboard groups
+daily results in UTC and displays individual event timestamps in the admin's
+browser time zone.
