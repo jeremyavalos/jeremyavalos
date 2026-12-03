@@ -98,7 +98,7 @@ if (window.API_BASE && location.hostname === 'jeremyavalos-analytics-staging.ver
   window.API_BASE = '';
   const adminLink = document.getElementById('admin-console-link');
   if (adminLink) adminLink.hidden = true;
-  fetch('/api/publication-config').then(async response => {
+  window.portfolioApiReady = fetch('/api/publication-config').then(async response => {
     if (!response.ok) return;
     const { origin } = await response.json();
     window.API_BASE = origin;
@@ -106,5 +106,6 @@ if (window.API_BASE && location.hostname === 'jeremyavalos-analytics-staging.ver
       adminLink.href = origin + '/admin';
       adminLink.hidden = false;
     }
+    return origin;
   }).catch(() => {});
 }

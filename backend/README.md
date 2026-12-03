@@ -151,3 +151,22 @@ session after thirty minutes of inactivity. Click and reader events use the
 existing visitor cookie and signed analytics gateway. The dashboard groups
 daily results in UTC and displays individual event timestamps in the admin's
 browser time zone.
+
+## Challenge Me
+
+The portfolio reuses the existing `challenges`, `games` and `moves`
+tables. Keep the original `PLAYER_TOKEN_SECRET` on any deployment that has
+historical matches. The server verifies existing private links with the
+original token and resume-token formats. Production challenge routes require
+the secret to be configured. On a fresh staging environment, generate an
+independent secret.
+
+The public match page accepts existing `?challenge=…&token=…` and
+`?match=…&token=…` links and removes the token from the address bar before
+tracking begins. The browser sends the token in the Authorization header.
+Jeremy can open and play matches from the private analytics dashboard.
+
+For optional turn emails, retain the existing Resend configuration. Set
+`PUBLIC_URL` to the portfolio origin and `BACKEND_PUBLIC_URL` to the Railway
+origin for that environment. Optional email addresses stay in the challenge
+record.

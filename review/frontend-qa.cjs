@@ -1,6 +1,6 @@
 const {
   chromium,
-} = require("/home/jeremex/Desktop/PROJETCS/Yatchslifemaster/node_modules/playwright");
+} = require(process.env.STAGING_PLAYWRIGHT || "/home/jeremex/Desktop/PROJETCS/Yatchslifemaster/node_modules/playwright");
 const fs = require("fs");
 const assert = require("assert/strict");
 (async () => {
@@ -138,7 +138,7 @@ const assert = require("assert/strict");
         .map((section) => section.id)
         .filter(Boolean),
     ),
-    ["labs", "work", "capabilities", "certifications", "contact"],
+    ["labs", "work", "capabilities", "certifications", "challenge", "publications", "contact"],
   );
   assert.deepEqual(
     await page.locator("#contact .contact-actions .mono").allTextContents(),
