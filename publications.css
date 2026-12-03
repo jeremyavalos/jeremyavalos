@@ -8,10 +8,13 @@
 }
 .publication-cover {
   aspect-ratio: 0.71;
+  container-type: inline-size;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12% 9%;
+  gap: .35rem;
+  padding: clamp(.85rem, 2.2vw, 1.65rem);
   background: #14232a;
   color: #f5e3ba;
   border: 1px solid #9a8058;
@@ -19,7 +22,12 @@
   box-shadow: 12px 18px 45px #0007;
   font-family: Georgia, serif;
 }
-.publication-cover strong { font-size: clamp(1.65rem, 3.2vw, 3.25rem); line-height: 1.02; }
+.publication-cover strong {
+  font-size: 1.25rem;
+  font-size: clamp(.95rem, 13cqi, 2.4rem);
+  line-height: 1.02;
+  overflow-wrap: anywhere;
+}
 .publication-cover span:first-child, .publication-cover span:last-child { font: 0.72rem monospace; letter-spacing: 0.12em; }
 .publication-copy h3 { font-size: clamp(1.8rem, 4vw, 4rem); line-height: 1.04; margin: 0; }
 .publication-copy p { line-height: 1.65; }
@@ -53,7 +61,7 @@
 #retry-page { color: #fff; margin: 1rem; }
 @media (max-width: 640px) {
   .publication-section { grid-template-columns: 1fr; }
-  .publication-cover { width: min(64%, 250px); padding: 1.25rem; }
+  .publication-cover { width: min(64%, 250px); }
   .reader-toolbar, .reader-tools { gap: .35rem; }
 }
 .reader-expanded .reader-heading, .reader-expanded .reader-tools { display: none; }
