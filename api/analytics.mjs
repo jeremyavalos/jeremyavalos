@@ -5,11 +5,13 @@ const ingestPath = '/api/analytics/ingest';
 const limit = 8192;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const eventTypes = new Set([
+  'click', 'book_open', 'book_page', 'book_active',
   'page_view', 'section_view', 'contact_opened', 'returning_popup_shown',
   'returning_popup_email_opened', 'returning_popup_email_submitted', 'returning_popup_dismissed',
   'returning_popup_start_project', 'returning_popup_details_opened'
 ]);
 const fields = new Set([
+  'kind', 'element', 'section', 'reading_session', 'page', 'seconds',
   'event_id', 'visitor_id', 'fingerprint', 'path', 'referrer', 'event_type', 'section_name',
   'ref', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'
 ]);

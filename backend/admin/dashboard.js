@@ -76,6 +76,14 @@
     return panel;
   }
   const trackingBlock = event => { const block=el('dl','tracking-block');[['SOURCE',sourceText(event)],['MEDIUM',event?.utm_medium||'—'],['CAMPAIGN',event?.utm_campaign||'—'],['CONTENT',event?.utm_content||'—'],['TERM',event?.utm_term||'—'],['REF',event?.ref||'—']].forEach(([label,value])=>{block.append(el('dt','',label));const dd=el('dd');dd.append(clipped(value));block.append(dd);});return block; };
+  function interactionText(event) {
+    const data = event.interaction;
+    if (!data) return null;
+    if (event.event_type === 'click') return `Clicked ${data.element} · ${data.kind} · ${data.section}`;
+    if (event.event_type === 'book_open') return 'Opened Herencia e interpretación';
+    if (event.event_type === 'book_active') return `Read page ${data.page} · ${data.seconds}s active`;
+    return `Read page ${data.page}`;
+  }
   function eventDetails(event) {
     const details = el('details', 'event-details');
     const summary = el('summary', '', 'DETAILS');
@@ -94,7 +102,7 @@
     });
     const net = networkParts(event.asn_org);
     const networkType = explicitNetworkType(event.network_type || event.asn_type);
-    const values = [...trafficFields(event),...identificationNotes(event),['DEVICE',deviceText(event)],['DEVICE TYPE',deviceTypeText(event)],['OS',osText(event)],['BROWSER',browserText(event)],['IP',event.ip||'—'],['LOCATION (APPROX. / IP-DERIVED)',[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown'],['ASN',net.asn||'—'],['NETWORK PROVIDER',net.provider||'—'],...(networkType?[['NETWORK TYPE',networkType]]:[]),['RAW NETWORK / ASN',net.raw||'—'],['RAW USER-AGENT',event.user_agent||'—'],['FULL URL / PATH',event.path||'/'],['RAW REFERRER',event.referrer||'—'],['UTM SOURCE',event.utm_source||'—'],['UTM MEDIUM',event.utm_medium||'—'],['UTM CAMPAIGN',event.utm_campaign||'—'],['UTM CONTENT',event.utm_content||'—'],['UTM TERM',event.utm_term||'—'],['REF',event.ref||'—']];
+    const values = [...(event.interaction ? [['INTERACTION', interactionText(event)]] : []), ...trafficFields(event),...identificationNotes(event),['DEVICE',deviceText(event)],['DEVICE TYPE',deviceTypeText(event)],['OS',osText(event)],['BROWSER',browserText(event)],['IP',event.ip||'—'],['LOCATION (APPROX. / IP-DERIVED)',[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown'],['ASN',net.asn||'—'],['NETWORK PROVIDER',net.provider||'—'],...(networkType?[['NETWORK TYPE',networkType]]:[]),['RAW NETWORK / ASN',net.raw||'—'],['RAW USER-AGENT',event.user_agent||'—'],['FULL URL / PATH',event.path||'/'],['RAW REFERRER',event.referrer||'—'],['UTM SOURCE',event.utm_source||'—'],['UTM MEDIUM',event.utm_medium||'—'],['UTM CAMPAIGN',event.utm_campaign||'—'],['UTM CONTENT',event.utm_content||'—'],['UTM TERM',event.utm_term||'—'],['REF',event.ref||'—']];
     const fields = el('dl', 'event-detail-grid');
     for (const [label, value] of values) {
       const entry = el('dd');
@@ -150,11 +158,11 @@
         if (history.page < history.pages) historyPager.append(go(1));
         box.append(historyPager);
       }
-      const heading=(id,title)=>{const h=el('h3','detail-heading',title);h.id=id;return h;};const grid=el('div','detail-grid');[['First seen',new Date(v.first_seen).toLocaleString()],['Last seen',new Date(v.last_seen).toLocaleString()],['Total visits / events',v.total_visits],['Active days',v.active_days],['Sessions',v.session_count],['IPs observed',(v.observed_ips||[]).length],['First acquisition source',sourceText(v.acquisition)],['Most recent source',sourceText(v.recent_source)],['Primary device',v.primary_device||'Unknown'],['Primary browser',v.primary_browser||'Unknown']].forEach(([label,value])=>{const item=el('div');item.append(el('label','',label),clipped(String(value)));grid.append(item);});box.append(heading('visitor-overview','OVERVIEW'),grid);
-      const timeline=el('ul','timeline');let lastDay=null,lastIp=null,lastPlace=null;[...v.recent_visits].reverse().forEach(event=>{const date=new Date(event.created_at);const day=date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});if(day!==lastDay){timeline.append(el('li','timeline-day',day.toUpperCase()));lastDay=day;}const place=[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown';if(lastIp&&event.ip&&lastIp!==event.ip){const changed=el('li','ip-change');changed.append(el('time','',date.toLocaleTimeString()),el('b','','IP changed'),el('span','state',`${lastPlace} → ${place} (approx.)`));timeline.append(changed);}const li=el('li');const action=event.event_type==='section_view'?`Viewed ${event.page_name}`:event.created_at===v.first_seen?'First visit':event.event_type==='contact_opened'?'Opened Contact':`Viewed ${event.page_name}`;li.append(el('time','',date.toLocaleTimeString()),el('b','',action),el('span','state',`${sourceText(event)} · ${pathname(event.path)}`));timeline.append(li);if(event.ip){lastIp=event.ip;lastPlace=place;}});box.append(heading('visitor-timeline','TIMELINE'),timeline);
+      const heading=(id,title)=>{const h=el('h3','detail-heading',title);h.id=id;return h;};const grid=el('div','detail-grid');[['First seen',new Date(v.first_seen).toLocaleString()],['Last seen',new Date(v.last_seen).toLocaleString()],['Total visits / events',v.total_visits],['Last book page',v.last_book_page??'—'],['Active days',v.active_days],['Sessions',v.session_count],['IPs observed',(v.observed_ips||[]).length],['First acquisition source',sourceText(v.acquisition)],['Most recent source',sourceText(v.recent_source)],['Primary device',v.primary_device||'Unknown'],['Primary browser',v.primary_browser||'Unknown']].forEach(([label,value])=>{const item=el('div');item.append(el('label','',label),clipped(String(value)));grid.append(item);});box.append(heading('visitor-overview','OVERVIEW'),grid);
+      const timeline=el('ul','timeline');let lastDay=null,lastIp=null,lastPlace=null;[...v.recent_visits].reverse().forEach(event=>{const date=new Date(event.created_at);const day=date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});if(day!==lastDay){timeline.append(el('li','timeline-day',day.toUpperCase()));lastDay=day;}const place=[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown';if(lastIp&&event.ip&&lastIp!==event.ip){const changed=el('li','ip-change');changed.append(el('time','',date.toLocaleTimeString()),el('b','','IP changed'),el('span','state',`${lastPlace} → ${place} (approx.)`));timeline.append(changed);}const li=el('li');const action=interactionText(event) ?? (event.event_type==='section_view'?`Viewed ${event.page_name}`:event.created_at===v.first_seen?'First visit':event.event_type==='contact_opened'?'Opened Contact':`Viewed ${event.page_name}`);li.append(el('time','',date.toLocaleTimeString()),el('b','',action),el('span','state',`${sourceText(event)} · ${pathname(event.path)}`));timeline.append(li);if(event.ip){lastIp=event.ip;lastPlace=place;}});box.append(heading('visitor-timeline','TIMELINE'),timeline);
       const sessions=el('div','session-list');[...(v.sessions||[])].reverse().forEach(session=>{const card=el('article','session-card');card.append(el('h4','',`SESSION ${String(session.number).padStart(2,'0')}`),el('p','state',`${new Date(session.first_seen).toLocaleString()}–${new Date(session.last_seen).toLocaleTimeString()} · ${session.duration_minutes} min · ${session.event_count} pages/sections · ${session.ip_count} IPs`));const flow=el('ol','session-flow');let priorIp=null,priorDevice=null;session.events.forEach(event=>{const currentDevice=`${deviceText(event)} / ${browserText(event)}`;if(priorIp&&event.ip&&priorIp!==event.ip)flow.append(el('li','ip-change',`IP CHANGED  ${priorIp} → ${event.ip}`));if(identificationChanged(identification(priorDevice),identification(event)))flow.append(el('li','device-change',`DEVICE / BROWSER CHANGED  ${deviceText(priorDevice)} / ${browserText(priorDevice)} → ${currentDevice}`));flow.append(el('li','',`${new Date(event.created_at).toLocaleTimeString()}  ${event.page_name} · ${currentDevice}${event.ip?' · '+event.ip:''}`));if(event.ip)priorIp=event.ip;priorDevice=event;});card.append(flow);sessions.append(card);});box.append(heading('visitor-sessions','SESSIONS'),sessions);
       const pages=el('div','profile-columns');const most=el('ul','aggregate-list');(v.page_summary?.pages||[]).forEach(item=>{const li=el('li');li.append(el('span','',item.name),el('b','',item.count));most.append(li);});const pageStats=el('div','detail-grid');[['First section',v.page_summary?.first_section||'—'],['Last section',v.page_summary?.last_section||'—'],['Most viewed',v.page_summary?.most_viewed||'—'],['Contact visits',v.page_summary?.contact_visits||0]].forEach(([label,value])=>{const item=el('div');item.append(el('label','',label),el('span','',value));pageStats.append(item);});pages.append(most,pageStats);box.append(heading('visitor-pages','PAGES / SECTIONS'),pages);
-      const activity=el('table','history-table compact-history');const ah=el('tr');['TIMESTAMP','PAGE / SECTION','PATH','SOURCE','ATTRIBUTION','IP','LOCATION (APPROX.)','ASN','NETWORK PROVIDER','DEVICE','TYPE','OS','BROWSER',''].forEach(x=>ah.append(el('th','',x)));const ab=el('tbody');v.recent_visits.forEach(event=>{const row=el('tr');const location=[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown';const net=networkParts(event.asn_org);[new Date(event.created_at).toLocaleString(),event.page_name,pathname(event.path),sourceText(event),[event.utm_content,event.ref].filter(Boolean).join(' · ')||'—',event.ip||'—',location,net.asn||'—',net.provider||'—',deviceText(event),deviceTypeText(event),osText(event),browserText(event)].forEach(value=>{const cell=el('td');cell.append(clipped(value));row.append(cell);});const dc=el('td');dc.append(eventDetails(event));row.append(dc);ab.append(row);});activity.append(el('thead','').appendChild(ah).parentNode,ab);box.append(heading('visitor-page-activity','PAGE ACTIVITY'),activity);
+      const activity=el('table','history-table compact-history');const ah=el('tr');['TIMESTAMP','PAGE / SECTION','PATH','SOURCE','ATTRIBUTION','IP','LOCATION (APPROX.)','ASN','NETWORK PROVIDER','DEVICE','TYPE','OS','BROWSER',''].forEach(x=>ah.append(el('th','',x)));const ab=el('tbody');v.recent_visits.forEach(event=>{const row=el('tr');const location=[event.city,event.region,event.country].filter(Boolean).join(', ')||'Unknown';const net=networkParts(event.asn_org);[new Date(event.created_at).toLocaleString(),interactionText(event) || event.page_name,pathname(event.path),sourceText(event),[event.utm_content,event.ref].filter(Boolean).join(' · ')||'—',event.ip||'—',location,net.asn||'—',net.provider||'—',deviceText(event),deviceTypeText(event),osText(event),browserText(event)].forEach(value=>{const cell=el('td');cell.append(clipped(value));row.append(cell);});const dc=el('td');dc.append(eventDetails(event));row.append(dc);ab.append(row);});activity.append(el('thead','').appendChild(ah).parentNode,ab);box.append(heading('visitor-page-activity','PAGE ACTIVITY'),activity);
       const ips=el('div','network-cards');(v.observed_ips||[]).forEach(item=>{const card=el('article','session-card');const link=el('button','text-link',item.proxy_legacy ? `${item.ip} · proxy` : item.ip);const net=networkParts(item.asn_org);link.addEventListener('click',()=>{document.getElementById('ips').scrollIntoView();showIp(item.ip);});card.append(link,el('p','',`${[item.city,item.region,item.country].filter(Boolean).join(', ')||'Unknown'} (approx.)`),el('p','state',`ASN ${net.asn||'—'} · PROVIDER ${net.provider||'—'}`),el('p','state',`${new Date(item.first_seen).toLocaleString()}–${new Date(item.last_seen).toLocaleString()}`));ips.append(card);});box.append(heading('visitor-network','NETWORK HISTORY'),ips);
       const a=v.acquisition;box.append(heading('visitor-acquisition','FIRST ACQUISITION'),...(hasTracking(a)?[trackingBlock(a)]:[]));const acquisition=el('div','detail-grid');[['Raw referrer',a?.referrer||'—'],['Landing page',a?pathname(a.path):'—'],['First seen',a?.created_at?new Date(a.created_at).toLocaleString():'—']].forEach(([label,value])=>{const item=el('div');item.append(el('label','',label),clipped(value));acquisition.append(item);});box.append(acquisition);
 target.replaceChildren(box);target.scrollIntoView({block:'start'});
@@ -228,7 +236,55 @@ target.replaceChildren(box);target.scrollIntoView({block:'start'});
     } catch(error){target.replaceChildren(el('div','error',`Unable to load referral — ${error.message}`));}
   }
   async function loadTracking(page=trackingPage){trackingPage=page;try{const { tracking,pagination }=await api(`/api/admin/tracking?page=${page}&page_size=25`);if(!tracking.length){state('tracking-content','No tracked links recorded yet.');return;}const table=el('table');const head=el('tr');['REF','SOURCE','MEDIUM','CAMPAIGN','VISITS / EVENTS','VISITOR IDS','FIRST SEEN','LAST SEEN'].forEach(x=>head.append(el('th','',x)));const body=el('tbody');tracking.forEach(item=>{const row=el('tr');const refCell=el('td');if(item.ref){const link=el('button','text-link truncate',item.ref);link.title=item.ref;link.addEventListener('click',()=>showTracking(item.ref));refCell.append(link);}else refCell.textContent='—';row.append(refCell);[item.source||'—',item.medium||'—',item.campaign||'—'].forEach(value=>{const cell=el('td');cell.append(clipped(value));row.append(cell);});row.append(el('td','',item.visits),el('td','',item.distinct_visitor_ids),el('td','',new Date(item.first_seen).toLocaleString()),el('td','',new Date(item.last_seen).toLocaleString()));body.append(row);});table.append(el('thead','').appendChild(head).parentNode,body);document.getElementById('tracking-content').replaceChildren(table);const pager=document.getElementById('tracking-pagination');pager.replaceChildren();if(page>1){const prev=el('button','','← PREV');prev.addEventListener('click',()=>loadTracking(page-1));pager.append(prev);}pager.append(el('span','state',`PAGE ${pagination.page} / ${Math.max(1,pagination.pages)}`));if(page<pagination.pages){const next=el('button','','NEXT →');next.addEventListener('click',()=>loadTracking(page+1));pager.append(next);}}catch(error){state('tracking-content',`Unable to load tracking — ${error.message}`,true);}}
-  async function refresh() { document.getElementById('refresh').disabled = true; await Promise.allSettled([loadOverview(),loadVisitors(visitorPage),loadIps(ipPage),loadTracking(trackingPage)]); document.getElementById('refresh').disabled = false; }
+  const engagementForm = document.getElementById('engagement-filters');
+  let engagementRequest;
+  async function loadEngagement() {
+    const target = document.getElementById('engagement-content');
+    engagementRequest?.abort();
+    const request = new AbortController();
+    engagementRequest = request;
+    const filters = new URLSearchParams(new FormData(engagementForm));
+    target.textContent = 'Loading statistics…';
+    try {
+      const data = await api(`/api/admin/interactions?${filters}`, { signal: request.signal });
+      if (request.signal.aborted) return;
+      const metrics = el('div', 'detail-grid');
+      for (const [label, value] of [
+        ['Clicks', data.clicks], ['Visitors who clicked', data.clicking_visitors],
+        ['Book opens', data.opens], ['Unique readers', data.readers],
+        ['Reading sessions', data.sessions], ['Recurring readers', data.recurring_readers],
+        ['Active reading minutes', Math.round(data.active_seconds / 6) / 10]
+      ]) {
+        const metric = el('div');
+        metric.append(el('label', '', label), el('strong', '', value));
+        metrics.append(metric);
+      }
+      target.replaceChildren(metrics);
+      for (const [title, entries] of [
+        ['Most clicked', data.ranking.map(row => [row.element, row.total])],
+        ['Most viewed pages', data.pages.map(row => [`Page ${row.page}`, row.total])],
+        ['Most viewed chapters', data.chapters.map(row => [row.title, row.total])],
+        ['By date (UTC)', data.daily.map(row => [row.date,
+          `${row.clicks} clicks · ${row.opens} opens · ${row.readers} readers · ${row.sessions} sessions · ${row.active_seconds}s active`])]
+      ]) {
+        const list = el('ul', 'aggregate-list');
+        for (const [label, value] of entries) {
+          const item = el('li');
+          item.append(el('span', '', label), el('b', '', value));
+          list.append(item);
+        }
+        target.append(el('h3', 'detail-heading', title), entries.length ? list : el('p', 'state', 'No activity for this period.'));
+      }
+    } catch (error) {
+      if (!request.signal.aborted) target.textContent = error.message;
+    }
+  }
+  engagementForm.addEventListener('submit', event => {
+    event.preventDefault();
+    void loadEngagement();
+  });
+
+  async function refresh() { document.getElementById('refresh').disabled = true; await Promise.allSettled([loadOverview(),loadVisitors(visitorPage),loadIps(ipPage),loadTracking(trackingPage),loadEngagement()]); document.getElementById('refresh').disabled = false; }
   document.getElementById('refresh').addEventListener('click',refresh);
   document.getElementById('logout').addEventListener('click',async()=>{ try { await api('/admin/logout',{method:'POST',headers:{'x-csrf-token':csrf}}); location.reload(); } catch (error) { alert(`Unable to log out — ${error.message}`); } });
   refresh(); setInterval(loadOverview, 30000);
