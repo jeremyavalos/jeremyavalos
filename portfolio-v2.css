@@ -1112,3 +1112,29 @@
     justify-self: center;
   }
 }
+
+/* Subtle sage glow for social and contact links only. */
+.portfolio-v2 .social-links a {
+  color: var(--gold-soft);
+  text-shadow: 0 0 8px #c4dfb32b;
+  transition: color 250ms ease, text-shadow 250ms ease;
+}
+.portfolio-v2 .social-links a:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-shadow: 0 0 10px #c4dfb366;
+}
+.portfolio-v2 .contact-actions a {
+  box-shadow: 0 0 12px #c4dfb30a;
+  transition: transform 250ms ease, border-color 250ms ease, box-shadow 250ms ease;
+}
+.portfolio-v2 .contact-actions a strong {
+  text-shadow: 0 0 8px #c4dfb322;
+  transition: text-shadow 250ms ease;
+}
+.portfolio-v2 .contact-actions a:is(:hover, :focus-visible) {
+  border-color: #c4dfb355;
+  box-shadow: 0 0 16px #c4dfb31a;
+}
+.portfolio-v2 .contact-actions a:is(:hover, :focus-visible) strong {
+  text-shadow: 0 0 10px #c4dfb34d;
+}
