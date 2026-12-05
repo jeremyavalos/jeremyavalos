@@ -194,9 +194,9 @@ const assert = require("assert/strict");
       images.map((image) => image.getAttribute("src")),
     ),
     [
-      "assets/projects/polymarket-flow.webp",
-      "assets/projects/binancebot-flow.webp",
-      "assets/projects/tokentrader-flow.webp",
+      "assets/projects/trading-bot-polymarket.webp",
+      "assets/projects/binancebot.webp",
+      "assets/projects/tokentrader.webp",
     ],
   );
   for (const card of await page.locator(".v2-card").all())
