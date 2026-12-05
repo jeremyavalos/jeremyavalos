@@ -115,7 +115,7 @@ const assert = require("assert/strict");
   });
   assert.deepEqual(await eyebrowStyle(booksEyebrow), await eyebrowStyle(page.locator("#work .v2-section-heading .eyebrow")));
   assert.deepEqual(await page.locator("#site-nav a").allTextContents(), [
-    "01 LABS", "02 WORK", "03 MY BOOKS", "04 STACK", "05 CERTIFICATIONS", "06 CONTACT",
+    "01 LABS", "02 WORK", "03 MY BOOKS", "04 CERTIFICATIONS", "05 STACK", "06 CONTACT",
   ]);
   await page.locator(".nav-toggle").click();
   assert.equal(
@@ -157,7 +157,7 @@ const assert = require("assert/strict");
         .map((section) => section.id)
         .filter(Boolean),
     ),
-    ["labs", "work", "publications", "capabilities", "certifications", "contact"],
+    ["labs", "work", "publications", "certifications", "capabilities", "contact"],
   );
   assert.deepEqual(
     await page.locator("#contact .contact-actions .mono").allTextContents(),
@@ -166,6 +166,10 @@ const assert = require("assert/strict");
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
   await page.locator('[data-language-option="es"]').click();
   assert.equal(await page.locator("html").getAttribute("lang"), "es");
+  assert.equal(await page.locator('#site-nav a[href="#certifications"]').innerText(), "04 CERTIFICACIONES");
+  assert.equal(await page.locator('#site-nav a[href="#capabilities"]').innerText(), "05 STACK");
+  assert.equal(await page.locator("#certifications .eyebrow").innerText(), "04 / APRENDIZAJE CONTINUO");
+  assert.equal(await page.locator("#capabilities .eyebrow").innerText(), "05 / CAPACIDADES");
   assert.equal(await booksEyebrow.innerText(), "03 / MY BOOKS");
   assert.equal(
     (await page.locator("#work-title").innerText()).replace(/\s+/g, " "),
