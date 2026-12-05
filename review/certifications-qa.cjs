@@ -33,7 +33,7 @@ const crypto = require("crypto");
       for (const i of images) i.loading = "eager";
       await Promise.all(images.map((i) => i.decode()));
     });
-    assert.equal(await p.locator(".cert-card").count(), 6);
+    assert.equal(await p.locator(".cert-card").count(), 7);
     assert.deepEqual(
       await p.locator(".cert-card").evaluateAll((cards) =>
         cards.map((card) => card.dataset.title),
@@ -45,6 +45,7 @@ const crypto = require("crypto");
         "Data Analytics Essentials",
         "Python Essentials 1",
         "Python Essentials 2",
+        "Certified Robotics Data Professional",
       ],
     );
     assert(
@@ -81,7 +82,7 @@ const crypto = require("crypto");
     assert(await p.locator("#cert-track").evaluate((e) => e.scrollLeft > 0));
     await p.keyboard.press("ArrowLeft");
     await p.waitForTimeout(850);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       const card = p.locator(".cert-card").nth(i);
       await card.locator(".cert-preview").click();
       await p.locator("#certificate-image").evaluate((i) => i.decode());
@@ -151,24 +152,32 @@ const crypto = require("crypto");
     }
     results.push({
       width,
-      certificates: 6,
+      certificates: 7,
       overflow: false,
       keyboard: true,
       arrows: true,
       dots: true,
-      lightboxes: 6,
+      lightboxes: 7,
       zoom: true,
       escapeAndFocusReturn: true,
       reducedMotion: true,
     });
   }
+  await p.locator('[data-language-option="es"]').click();
+  const last = p.locator(".cert-card").last();
+  assert.equal(await last.locator("time").textContent(), "29 de octubre de 2026");
+  await last.locator(".cert-preview").click();
+  assert.equal(await p.locator("#certificate-meta").textContent(), "micro1 · 29 de octubre de 2026");
+  assert(await p.locator("[data-cert-modal-next]").isDisabled());
+  await p.keyboard.press("Escape");
   const originals = [
-    ["junior-cybersecurity-analyst", "JuniorCybersecurityAnalystUpdate20261116-19-phfbkn.pdf"],
-    ["ethical-hacker", "EthicalHackerUpdate20261112-20-m8q2vx.pdf"],
-    ["data-analytics", "DataAnalyticsEssentialsUpdate20261112-20-eemdd0.pdf"],
-    ["cybersecurity", "I2CSUpdate20261112-20-gos81g.pdf"],
-    ["python-1", "PythonEssentials1Update20261112-20-snjl8v.pdf"],
-    ["python-2", "PythonEssentials2Update20261112-20-j65ri0.pdf"],
+    ["junior-cybersecurity-analyst", "certtificaciones/JuniorCybersecurityAnalystUpdate20261116-19-phfbkn.pdf"],
+    ["ethical-hacker", "certtificaciones/EthicalHackerUpdate20261112-20-m8q2vx.pdf"],
+    ["data-analytics", "certtificaciones/DataAnalyticsEssentialsUpdate20261112-20-eemdd0.pdf"],
+    ["cybersecurity", "certtificaciones/I2CSUpdate20261112-20-gos81g.pdf"],
+    ["python-1", "certtificaciones/PythonEssentials1Update20261112-20-snjl8v.pdf"],
+    ["python-2", "certtificaciones/PythonEssentials2Update20261112-20-j65ri0.pdf"],
+    ["micro1", "micro1.pdf"],
   ];
   const hash = (b) => crypto.createHash("sha256").update(b).digest("hex");
   for (const [id, source] of originals) {
@@ -180,7 +189,7 @@ const crypto = require("crypto");
     assert.equal(
       hash(await res.body()),
       hash(
-        fs.readFileSync("/home/jeremex/Downloads/certtificaciones/" + source),
+        fs.readFileSync("/home/jeremex/Downloads/" + source),
       ),
     );
   }
@@ -223,7 +232,7 @@ const crypto = require("crypto");
   const nojs = await browser.newContext({ javaScriptEnabled: false });
   const np = await nojs.newPage();
   await np.goto("http://127.0.0.1:4180/");
-  assert.equal(await np.locator(".cert-pdf").count(), 6);
+  assert.equal(await np.locator(".cert-pdf").count(), 7);
   await np.locator(".cert-preview").first().click();
   assert(np.url().endsWith("junior-cybersecurity-analyst.webp"));
   await nojs.close();
@@ -234,7 +243,7 @@ const crypto = require("crypto");
     JSON.stringify(
       {
         results,
-        pdfs: "6 HTTP 200 application/pdf, SHA-256 identical to originals",
+        pdfs: "7 HTTP 200 application/pdf, SHA-256 identical to originals",
         touch: "CDP touch swipe and touchscreen lightbox tap passed",
         nojs: "images and PDFs remain native links",
         errors,
@@ -244,7 +253,7 @@ const crypto = require("crypto");
     ),
   );
   console.log(
-    "PASS: four widths, 24 lightboxes, zoom, keyboard, focus, dots, mouse, touch, reduced motion, no-JS and 6 unchanged PDFs. No console errors.",
+    "PASS: four widths, 28 lightboxes, zoom, keyboard, focus, dots, mouse, touch, reduced motion, no-JS and 7 unchanged PDFs. No console errors.",
   );
   await browser.close();
 })().catch((e) => {
